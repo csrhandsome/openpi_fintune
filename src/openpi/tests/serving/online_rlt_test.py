@@ -409,3 +409,122 @@ def test_inference_runner_online_resume_eval_and_force_rejection(tmp_path, monke
     (checkpoint / "model.safetensors").write_bytes(b"different frozen vla")
     with pytest.raises(ValueError, match="identity"):
         write_and_create(dataclasses.replace(settings, mode="eval", actor_checkpoint=settings.learner.checkpoint_path))
+
+
+def test_same_episode_human_takeover_and_policy_recovery(tmp_path):
+    policy, _ = make_policy(tmp_path)
+    # Warmup episode: BASE -> HUMAN -> BASE in the same episode.
+    assert rpc(policy, "begin_episode", "warmup_mix")["accepted"]
+    step0 = rpc(policy, "infer", "warmup_mix", observation=observation(0))
+    assert step0["source"] == "BASE"
+    rpc(
+        policy,
+        "observe",
+        "warmup_mix",
+        step_id=step0["step_id"],
+        executed_actions=step0["actions"][:2],
+        next_observation=observation(1),
+        source="HUMAN",
+    )
+    step1 = rpc(policy, "infer", "warmup_mix")
+    assert step1["source"] == "BASE"
+    rpc(
+        policy,
+        "observe",
+        "warmup_mix",
+        step_id=step1["step_id"],
+        executed_actions=step1["actions"][:2],
+        next_observation=observation(2),
+    )
+    rpc(policy, "end_episode", "warmup_mix", success=True)
+    assert policy.service.train_once()
+    assert policy.service.train_once()
+    assert policy.service.status()["ready_for_online"]
+
+    # Online episode: RL -> HUMAN -> MIXED(RL, HUMAN) -> RL via RLTClientPolicy.
+    class Transport:
+        def get_server_metadata(self):
+            return policy.metadata
+
+        def infer(self, request, *, retry_on_disconnect):
+            assert not retry_on_disconnect
+            return policy.infer(request)
+
+    client = RLTClientPolicy(transport=Transport())
+    assert client.begin_episode("online_recovery")["phase"] == "online"
+    rl0 = client.infer(observation(3))
+    assert rl0["source"] == "RL"
+    client.observe(rl0["actions"][:2], observation(4))
+
+    rl1 = client.infer()
+    assert rl1["source"] == "RL"
+    human_actions = np.full((2, 7), 0.75, np.float32)
+    client.observe(human_actions, observation(5), source="HUMAN")
+
+    rl2 = client.infer()
+    assert rl2["source"] == "RL"
+    mixed_actions = np.vstack([rl2["actions"][:1], np.full((1, 7), 0.85, np.float32)])
+    client.observe(mixed_actions, observation(6), source_chunk=["RL", "HUMAN"])
+
+    rl3 = client.infer()
+    assert rl3["source"] == "RL"
+    client.observe(rl3["actions"][:1], observation(7))
+    with pytest.raises(ValueError, match="partial"):
+        client.infer()
+    client.end_episode(success=True)
+
+    online_records = [r for r in policy.service.journal.read_all() if r.episode_id == "online_recovery"]
+    assert [r.source for r in online_records] == ["RL", "HUMAN", "MIXED", "RL"]
+    assert [r.intervention_flag for r in online_records] == [False, True, True, False]
+    assert [r.done for r in online_records] == [False, False, False, True]
+    np.testing.assert_array_equal(online_records[2].source_chunk, ["RL", "HUMAN"])
+    np.testing.assert_array_equal(online_records[-1].rewards, [1, 0])
+    while policy.service.train_once():
+        pass
+
+
+def test_observe_source_chunk_validation(tmp_path):
+    policy, _ = make_policy(tmp_path)
+    rpc(policy, "begin_episode", "validate")
+    step = rpc(policy, "infer", "validate", observation=observation(0))
+    with pytest.raises(ValueError, match="sequence"):
+        rpc(
+            policy,
+            "observe",
+            "validate",
+            step_id=step["step_id"],
+            executed_actions=step["actions"][:2],
+            next_observation=observation(1),
+            source_chunk="HUMAN",
+        )
+    with pytest.raises(ValueError, match="length"):
+        rpc(
+            policy,
+            "observe",
+            "validate",
+            step_id=step["step_id"],
+            executed_actions=step["actions"][:2],
+            next_observation=observation(1),
+            source_chunk=["HUMAN"],
+        )
+    with pytest.raises(ValueError, match="source_chunk"):
+        rpc(
+            policy,
+            "observe",
+            "validate",
+            step_id=step["step_id"],
+            executed_actions=step["actions"][:2],
+            next_observation=observation(1),
+            source="HUMAN",
+            source_chunk=["BASE", "HUMAN"],
+        )
+    with pytest.raises(ValueError, match="proposal"):
+        rpc(
+            policy,
+            "observe",
+            "validate",
+            step_id=step["step_id"],
+            executed_actions=step["actions"][:2],
+            next_observation=observation(1),
+            source_chunk=["RL", "HUMAN"],
+        )

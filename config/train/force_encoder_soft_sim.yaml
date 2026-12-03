@@ -2,20 +2,20 @@
 # Presets all 44 enabled tasks from soft_sim/configs/robotwin_collection.yaml
 # (6 disabled tasks out of 50: blocks_ranking_size, dump_bin_bigbin, handover_mic,
 # open_laptop, place_can_basket, place_object_basket).
-# Run from the project root after linking data/soft_sim:
+# Run from the project root after linking data/soft_sim_packed:
 #   PYTHONPATH=src .venv/bin/python -m force_encoder.setup_data \
-#     --soft-sim-root /data/codes/grade_two/my_projects/robot/soft_sim/data/datasets
+#     --soft-sim-root /data/three_soft_sim/datasets_packed
 name: force_encoder
 project_name: openpi
-exp_name: jepa_video16_tube2_ema_soft_sim
+exp_name: jepa_video16_tube2_ema_soft_sim_packed
 tracking_backend: swanlab  # swanlab / wandb / none（关闭追踪）
 seed: 42
-output_dir: checkpoints/force_encoder/jepa_video16_tube2_ema_soft_sim
+output_dir: checkpoints/force_encoder/jepa_video16_tube2_ema_soft_sim_packed
 data:
-  # soft_sim exports native LeRobot v3.0 datasets without verified.json;
-  # full episode/frame/interval metadata checks still run at load time.
+  # The repacker publishes each task after verifying shared Parquet and MP4 shards.
+  # These native LeRobot v3.0 datasets have no verified.json.
   require_verified: false
-  # Skip tasks not yet generated or with <3 episodes while collection is running.
+  # Skip tasks waiting for a packed export or with fewer than three episodes.
   skip_incomplete_sources: true
   timestamp_mode: frame_index
   # Only use the four internal gripper finger cameras (exclude external_rgb).
@@ -26,93 +26,93 @@ data:
     - observation.images.right_hand_right_rgb
   sources:
     - name: adjust_bottle
-      root: data/soft_sim/adjust_bottle
+      root: data/soft_sim_packed/adjust_bottle
     - name: beat_block_hammer
-      root: data/soft_sim/beat_block_hammer
+      root: data/soft_sim_packed/beat_block_hammer
     - name: blocks_ranking_rgb
-      root: data/soft_sim/blocks_ranking_rgb
+      root: data/soft_sim_packed/blocks_ranking_rgb
     - name: click_alarmclock
-      root: data/soft_sim/click_alarmclock
+      root: data/soft_sim_packed/click_alarmclock
     - name: click_bell
-      root: data/soft_sim/click_bell
+      root: data/soft_sim_packed/click_bell
     - name: grab_roller
-      root: data/soft_sim/grab_roller
+      root: data/soft_sim_packed/grab_roller
     - name: handover_block
-      root: data/soft_sim/handover_block
+      root: data/soft_sim_packed/handover_block
     - name: hanging_mug
-      root: data/soft_sim/hanging_mug
+      root: data/soft_sim_packed/hanging_mug
     - name: lift_pot
-      root: data/soft_sim/lift_pot
+      root: data/soft_sim_packed/lift_pot
     - name: move_can_pot
-      root: data/soft_sim/move_can_pot
+      root: data/soft_sim_packed/move_can_pot
     - name: move_pillbottle_pad
-      root: data/soft_sim/move_pillbottle_pad
+      root: data/soft_sim_packed/move_pillbottle_pad
     - name: move_playingcard_away
-      root: data/soft_sim/move_playingcard_away
+      root: data/soft_sim_packed/move_playingcard_away
     - name: move_stapler_pad
-      root: data/soft_sim/move_stapler_pad
+      root: data/soft_sim_packed/move_stapler_pad
     - name: open_microwave
-      root: data/soft_sim/open_microwave
+      root: data/soft_sim_packed/open_microwave
     - name: pick_diverse_bottles
-      root: data/soft_sim/pick_diverse_bottles
+      root: data/soft_sim_packed/pick_diverse_bottles
     - name: pick_dual_bottles
-      root: data/soft_sim/pick_dual_bottles
+      root: data/soft_sim_packed/pick_dual_bottles
     - name: place_a2b_left
-      root: data/soft_sim/place_a2b_left
+      root: data/soft_sim_packed/place_a2b_left
     - name: place_a2b_right
-      root: data/soft_sim/place_a2b_right
+      root: data/soft_sim_packed/place_a2b_right
     - name: place_bread_basket
-      root: data/soft_sim/place_bread_basket
+      root: data/soft_sim_packed/place_bread_basket
     - name: place_bread_skillet
-      root: data/soft_sim/place_bread_skillet
+      root: data/soft_sim_packed/place_bread_skillet
     - name: place_burger_fries
-      root: data/soft_sim/place_burger_fries
+      root: data/soft_sim_packed/place_burger_fries
     - name: place_cans_plasticbox
-      root: data/soft_sim/place_cans_plasticbox
+      root: data/soft_sim_packed/place_cans_plasticbox
     - name: place_container_plate
-      root: data/soft_sim/place_container_plate
+      root: data/soft_sim_packed/place_container_plate
     - name: place_dual_shoes
-      root: data/soft_sim/place_dual_shoes
+      root: data/soft_sim_packed/place_dual_shoes
     - name: place_empty_cup
-      root: data/soft_sim/place_empty_cup
+      root: data/soft_sim_packed/place_empty_cup
     - name: place_fan
-      root: data/soft_sim/place_fan
+      root: data/soft_sim_packed/place_fan
     - name: place_mouse_pad
-      root: data/soft_sim/place_mouse_pad
+      root: data/soft_sim_packed/place_mouse_pad
     - name: place_object_scale
-      root: data/soft_sim/place_object_scale
+      root: data/soft_sim_packed/place_object_scale
     - name: place_object_stand
-      root: data/soft_sim/place_object_stand
+      root: data/soft_sim_packed/place_object_stand
     - name: place_phone_stand
-      root: data/soft_sim/place_phone_stand
+      root: data/soft_sim_packed/place_phone_stand
     - name: place_shoe
-      root: data/soft_sim/place_shoe
+      root: data/soft_sim_packed/place_shoe
     - name: press_stapler
-      root: data/soft_sim/press_stapler
+      root: data/soft_sim_packed/press_stapler
     - name: put_bottles_dustbin
-      root: data/soft_sim/put_bottles_dustbin
+      root: data/soft_sim_packed/put_bottles_dustbin
     - name: put_object_cabinet
-      root: data/soft_sim/put_object_cabinet
+      root: data/soft_sim_packed/put_object_cabinet
     - name: rotate_qrcode
-      root: data/soft_sim/rotate_qrcode
+      root: data/soft_sim_packed/rotate_qrcode
     - name: scan_object
-      root: data/soft_sim/scan_object
+      root: data/soft_sim_packed/scan_object
     - name: shake_bottle
-      root: data/soft_sim/shake_bottle
+      root: data/soft_sim_packed/shake_bottle
     - name: shake_bottle_horizontally
-      root: data/soft_sim/shake_bottle_horizontally
+      root: data/soft_sim_packed/shake_bottle_horizontally
     - name: stack_blocks_three
-      root: data/soft_sim/stack_blocks_three
+      root: data/soft_sim_packed/stack_blocks_three
     - name: stack_blocks_two
-      root: data/soft_sim/stack_blocks_two
+      root: data/soft_sim_packed/stack_blocks_two
     - name: stack_bowls_three
-      root: data/soft_sim/stack_bowls_three
+      root: data/soft_sim_packed/stack_bowls_three
     - name: stack_bowls_two
-      root: data/soft_sim/stack_bowls_two
+      root: data/soft_sim_packed/stack_bowls_two
     - name: stamp_seal
-      root: data/soft_sim/stamp_seal
+      root: data/soft_sim_packed/stamp_seal
     - name: turn_switch
-      root: data/soft_sim/turn_switch
+      root: data/soft_sim_packed/turn_switch
   val_fraction: 0.05
   # Hold out test episodes from SSL as well as downstream head training.
   test_fraction: 0.05

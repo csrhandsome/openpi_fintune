@@ -50,7 +50,7 @@ class RLTClientPolicy(base_policy.BasePolicy):
         self.pending_step = result["step_id"]
         return result
 
-    def observe(self, executed_actions, next_observation: Dict, *, source=None) -> Dict:
+    def observe(self, executed_actions, next_observation: Dict, *, source=None, source_chunk=None) -> Dict:
         values = {
             "episode_id": self.episode_id,
             "step_id": self.pending_step,
@@ -59,6 +59,8 @@ class RLTClientPolicy(base_policy.BasePolicy):
         }
         if source is not None:
             values["source"] = source
+        if source_chunk is not None:
+            values["source_chunk"] = list(source_chunk)
         result = self._request("observe", **values)
         self.pending_step = None
         return result

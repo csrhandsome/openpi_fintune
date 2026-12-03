@@ -2,7 +2,7 @@
 name: openpi
 mode: vla
 project_name: openpi
-exp_name: joint_7_6_audio_qwen_asr
+exp_name: ee_delta
 
 model:
   type: pi0
@@ -18,10 +18,10 @@ model:
 
 data:
   type: franka
-  action_space: joint      # joint / ee / ee_delta（数据集均为绝对目标）
-  action_dim: 8            # 单臂关节动作：7 个关节角 + 1 维夹爪
-  motion_dim: null         # 每臂：EE 默认为 6，joint 默认为 7
-  gripper_dim: 1           # 每臂夹爪维度；joint 单臂默认总维度 7+1=8
+  action_space: ee_delta   # ee / ee_delta（数据集均为绝对目标）
+  action_dim: 7            # 单臂 EE 动作：6 维位姿 + 1 维夹爪
+  motion_dim: null         # 每臂：EE 默认为 6
+  gripper_dim: 1           # 每臂夹爪维度；EE 单臂默认总维度 6+1=7
   repo_id: openpi/franka_lerobot_7_6_audio_qwen_asr_v3_mp4
   prompt_from_task: true
   assets:
@@ -67,4 +67,4 @@ optimizer:
   clip_gradient_norm: 1.0
 
 policy_metadata:
-  action_fps: 20.0
+  action_fps: 30.0
