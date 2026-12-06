@@ -11,6 +11,7 @@ import time
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
+from torch.utils.data import RandomSampler
 import tqdm
 import yaml
 
@@ -27,6 +28,18 @@ DEFAULT_CONFIG = PROJECT_ROOT / "config/train/force_encoder_jepa.yaml"
 
 def read_config(path: str | Path) -> dict:
     config = yaml.safe_load(Path(path).read_text())
+    fem = config.pop("fem", {})
+    fem_enabled = fem.get("enabled", False)
+    if type(fem_enabled) is not bool:
+        raise ValueError("fem.enabled must be a boolean")
+    if fem_enabled:
+        config["exp_name"] = fem["exp_name"]
+        config["output_dir"] = fem["output_dir"]
+        config["model"].update(model_type="dual_fem_jepa", fem_weight=fem["weight"])
+        config["data"]["fem_stats_path"] = fem["stats_path"]
+        fem_root = Path(fem["dataset_root"]).expanduser()
+        for source in config["data"]["sources"]:
+            source.update(root=str(fem_root / source["name"]), has_fem=True, skip_incomplete=False)
     for source in config["data"]["sources"]:
         root = Path(source["root"]).expanduser()
         source["root"] = str(root if root.is_absolute() else PROJECT_ROOT / root)
@@ -40,7 +53,8 @@ def read_config(path: str | Path) -> dict:
 
 def make_dataset(config: dict, split: str) -> LeRobotTactileDataset:
     model = config["model"]
-    frames = model.get("num_frames", 1) if model.get("input_mode", "single_frame") == "spatiotemporal" else 1
+    video_mode = model.get("input_mode", "single_frame") == "spatiotemporal"
+    frames = model.get("num_frames", 1) if video_mode else 1
     data_cfg = {k: v for k, v in config["data"].items() if k != "fem_stats_path"}
     if model.get("model_type", "image_jepa") == "dual_fem_jepa":
         return PairedTactileFemDataset(
@@ -50,6 +64,7 @@ def make_dataset(config: dict, split: str) -> LeRobotTactileDataset:
             seed=config["seed"],
             num_frames=frames,
             fem_dim=model.get("fem_dim", 11),
+            tubelet_size=model.get("tubelet_size", 1) if video_mode else 1,
         )
     return LeRobotTactileDataset(
         **data_cfg, image_size=model["image_size"], split=split, seed=config["seed"], num_frames=frames
@@ -174,6 +189,13 @@ def save_checkpoint(path: Path, model: ImageJEPA, optimizer, step: int, config: 
     temporary.replace(path)
 
 
+def link_checkpoint(source: Path, destination: Path) -> None:
+    temporary = destination.with_suffix(".link")
+    temporary.unlink(missing_ok=True)
+    temporary.hardlink_to(source)
+    temporary.replace(destination)
+
+
 @torch.no_grad()
 def validate(model: ImageJEPA | DualCameraForceJEPA, loader: DataLoader, device: torch.device, cfg: dict) -> dict:
     model.eval()
@@ -224,9 +246,32 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
             print(json.dumps(info), flush=True)
         return
     cfg = config["training"]
-    if cfg["max_steps"] <= 0 or cfg["steps_per_epoch"] <= 0 or cfg["batch_size"] <= 0:
-        raise ValueError("max_steps, steps_per_epoch and batch_size must be positive")
-    if min(cfg[key] for key in ("validate_every", "val_batches", "save_every", "log_every")) <= 0:
+    max_steps = cfg["max_steps"]
+    num_epochs = cfg.get("num_epochs")
+    configured_epoch_steps = cfg["steps_per_epoch"]
+    if type(max_steps) is not int or max_steps == 0:
+        raise ValueError("max_steps must be a nonzero integer")
+    if max_steps < 0 and (type(num_epochs) is not int or num_epochs <= 0):
+        raise ValueError("num_epochs must be a positive integer when max_steps is negative")
+    if cfg["batch_size"] <= 0:
+        raise ValueError("batch_size must be positive")
+    if configured_epoch_steps is not None and (type(configured_epoch_steps) is not int or configured_epoch_steps <= 0):
+        raise ValueError("steps_per_epoch must be a positive integer or null")
+    full_pass = configured_epoch_steps is None
+    steps_per_epoch = math.ceil(len(train_data) / cfg["batch_size"]) if full_pass else configured_epoch_steps
+    total_steps = num_epochs * steps_per_epoch if max_steps < 0 else max_steps
+    schedule_cfg = {**cfg, "max_steps": total_steps}
+    save_every_step = cfg.get("save_every_step", cfg.get("save_every", -1))
+    if type(save_every_step) is not int or save_every_step == 0:
+        raise ValueError("save_every_step must be a nonzero integer")
+    save_by_epoch = save_every_step < 0
+    save_interval = save_every_step
+    if save_by_epoch:
+        save_every_epochs = cfg.get("save_every_epochs")
+        if type(save_every_epochs) is not int or save_every_epochs <= 0:
+            raise ValueError("save_every_epochs must be a positive integer when save_every_step is negative")
+        save_interval = save_every_epochs * steps_per_epoch
+    if min(cfg[key] for key in ("validate_every", "val_batches", "log_every")) <= 0:
         raise ValueError("Validation, checkpoint and log intervals must be positive")
     check_tracking(config)
     device = torch.device(cfg["device"])
@@ -237,6 +282,7 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
     if (output / "latest.pt").exists() and resume is None:
         raise FileExistsError(f"{output}/latest.pt exists; use --resume or a new --output-dir")
     model_cfg = config["model"]
+    dual_camera = model_cfg.get("model_type") == "dual_fem_jepa"
     video_mode = model_cfg.get("input_mode", "single_frame") == "spatiotemporal"
     frames = model_cfg.get("num_frames", 1) if video_mode else 1
     tubelet = model_cfg.get("tubelet_size", 1) if video_mode else 1
@@ -253,18 +299,25 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
             "masked_feature_mse_plus_sigreg"
             if model_cfg.get("target_mode", "ema") == "sigreg"
             else "masked_normalized_teacher_feature_mse"
-        ),
+        )
+        + ("_plus_supervised_fem" if dual_camera else ""),
         "sigreg_population": "independent_clips_per_temporal_position",
         "samples_per_step": cfg["batch_size"],
-        "frames_per_step": cfg["batch_size"] * frames,
+        "frames_per_step": cfg["batch_size"] * frames * (2 if dual_camera else 1),
     }
+    if dual_camera:
+        config["representation"]["fem_label_alignment"] = "last_frame_of_each_tubelet"
     (output / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     (output / "data_summary.json").write_text(
         json.dumps({"train": train_data.summary, "val": val_data.summary}, indent=2)
     )
-    sampler = BalancedSourceSampler(
-        train_data, num_samples=cfg["steps_per_epoch"] * cfg["batch_size"], seed=config["seed"]
-    )
+    shuffle_generator = torch.Generator()
+    if full_pass:
+        sampler = RandomSampler(train_data, generator=shuffle_generator)
+    else:
+        sampler = BalancedSourceSampler(
+            train_data, num_samples=steps_per_epoch * cfg["batch_size"], seed=config["seed"]
+        )
     loader_kwargs = {
         "batch_size": cfg["batch_size"],
         "num_workers": cfg["num_workers"],
@@ -274,7 +327,7 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
     }
     if cfg["num_workers"]:
         loader_kwargs.update(persistent_workers=True, prefetch_factor=2, multiprocessing_context="spawn")
-    train_loader = DataLoader(train_data, sampler=sampler, drop_last=True, **loader_kwargs)
+    train_loader = DataLoader(train_data, sampler=sampler, drop_last=not full_pass, **loader_kwargs)
     # Balance validation too, so a large dataset cannot dominate the reported metric.
     val_sampler = BalancedSourceSampler(val_data, num_samples=cfg["val_batches"] * cfg["batch_size"], seed=12345)
     val_loader = DataLoader(val_data, sampler=val_sampler, **loader_kwargs)
@@ -307,6 +360,14 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
         model.load_state_dict(checkpoint["model"])
         optimizer.load_state_dict(checkpoint["optimizer"])
         start_step, best_loss = checkpoint["step"], checkpoint["best_loss"]
+        if start_step > total_steps:
+            raise ValueError("Training step limit is smaller than the resumed step")
+        previous_training = checkpoint["config"]["training"]
+        if (
+            previous_training["steps_per_epoch"] != configured_epoch_steps
+            or previous_training["batch_size"] != cfg["batch_size"]
+        ):
+            raise ValueError("Resume steps_per_epoch and batch_size must match the checkpoint")
         torch.set_rng_state(checkpoint["torch_rng"])
         random.setstate(checkpoint["python_rng"])
         if device.type == "cuda" and checkpoint["cuda_rng"]:
@@ -319,6 +380,8 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
                 "encoder_parameters": sum(p.numel() for p in model.context_encoder.parameters()),
                 "total_parameters": sum(p.numel() for p in model.parameters()),
                 "start_step": start_step,
+                "total_steps": total_steps,
+                "steps_per_epoch": steps_per_epoch,
                 "initialization": "resume" if resume else "random",
                 "resume_checkpoint": resume,
                 "input_mode": model.context_encoder.input_mode,
@@ -336,28 +399,27 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
     tracker = init_tracking(config, output, resuming=resume is not None)
     try:
         with (
-            tqdm.tqdm(total=cfg["max_steps"], initial=start_step, desc="Training") as pbar,
+            tqdm.tqdm(total=total_steps, initial=start_step, desc="Training") as pbar,
             (output / "metrics.jsonl").open("a") as log,
         ):
-            while step < cfg["max_steps"]:
-                epoch = step // cfg["steps_per_epoch"]
-                sampler.set_epoch(epoch)
-                # Bound the final partial epoch so workers cannot keep decoding
-                # unused NAS batches after the requested last optimizer step.
-                sampler.num_samples = (
-                    min(cfg["steps_per_epoch"], cfg["max_steps"] - epoch * cfg["steps_per_epoch"]) * cfg["batch_size"]
-                )
-                skip_batches = step % cfg["steps_per_epoch"]
+            while step < total_steps:
+                epoch, skip_batches = divmod(step, steps_per_epoch)
+                if full_pass:
+                    shuffle_generator.manual_seed(config["seed"] + epoch)
+                else:
+                    sampler.set_epoch(epoch)
+                    remaining = total_steps - epoch * steps_per_epoch
+                    sampler.num_samples = min(steps_per_epoch, remaining) * cfg["batch_size"]
                 for batch_index, batch in enumerate(train_loader):
                     if batch_index < skip_batches:
                         continue
-                    lr, weight_decay, momentum = schedule(step, cfg)
+                    lr, weight_decay, momentum = schedule(step, schedule_cfg)
                     for index, group in enumerate(optimizer.param_groups):
                         group["lr"] = lr
                         group["weight_decay"] = weight_decay if index == 0 else 0.0
                     optimizer.zero_grad(set_to_none=True)
                     with amp_context(device, cfg["precision"]):
-                        metrics, _ = _forward_batch(model, batch, device)
+                        metrics, batch_size = _forward_batch(model, batch, device)
                     if not torch.isfinite(metrics["loss"]):
                         raise FloatingPointError(f"Nonfinite JEPA loss at step {step}")
                     metrics["loss"].backward()
@@ -366,28 +428,42 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
                     model.update_teacher(momentum)
                     step += 1
                     loss = float(metrics["loss"])
-                    if step == 1 or step % cfg["log_every"] == 0 or step == cfg["max_steps"]:
+                    final = step == total_steps
+                    if step == 1 or step % cfg["log_every"] == 0 or final:
                         record = {
                             "step": step,
+                            "epoch": epoch + 1,
                             **{key: float(value) for key, value in metrics.items()},
                             "lr": lr,
                             "weight_decay": weight_decay,
                             "momentum": momentum if model.target_mode == "ema" else 0.0,
                             "grad_norm": float(grad_norm),
                             "elapsed_seconds": time.monotonic() - started,
-                            "frames_per_step": cfg["batch_size"] * frames,
+                            "frames_per_step": batch_size * frames * (2 if dual_camera else 1),
                             **memory_stats(device),
                         }
                         log_record(record, log, pbar, tracker)
-                    final = step == cfg["max_steps"]
-                    if step % cfg["validate_every"] == 0 or final:
+                    save_due = step % save_interval == 0 or final
+                    epoch_save_due = save_by_epoch and save_due
+                    improved = False
+                    if step % cfg["validate_every"] == 0 or final or epoch_save_due:
                         record = {"step": step, **validate(model, val_loader, device, cfg), **memory_stats(device)}
                         log_record(record, log, pbar, tracker)
-                        if record["val/loss"] < best_loss:
+                        improved = record["val/loss"] < best_loss and (not save_by_epoch or epoch_save_due)
+                        if improved:
                             best_loss = record["val/loss"]
-                            save_checkpoint(output / "best.pt", model, optimizer, step, config, best_loss)
-                    if step % cfg["save_every"] == 0 or final:
-                        save_checkpoint(output / "latest.pt", model, optimizer, step, config, best_loss)
+                            if not save_by_epoch:
+                                save_checkpoint(output / "best.pt", model, optimizer, step, config, best_loss)
+                    if save_due:
+                        latest = output / "latest.pt"
+                        save_checkpoint(latest, model, optimizer, step, config, best_loss)
+                        if epoch_save_due:
+                            snapshot = (
+                                f"epoch_{epoch + 1:04d}.pt" if step % steps_per_epoch == 0 else f"step_{step:09d}.pt"
+                            )
+                            link_checkpoint(latest, output / snapshot)
+                            if improved:
+                                link_checkpoint(latest, output / "best.pt")
                     pbar.update(1)
                     pbar.set_postfix({"loss": f"{loss:.4f}", "lr": f"{lr:.2e}", "step": step})
                     if final:
@@ -409,7 +485,7 @@ def main() -> None:
     parser.add_argument("--exp-name", help="Independent experiment name for SwanLab/W&B")
     parser.add_argument("--num-frames", type=int)
     parser.add_argument("--tubelet-size", type=int)
-    for key in ("max-steps", "batch-size", "num-workers", "val-batches", "steps-per-epoch"):
+    for key in ("max-steps", "num-epochs", "batch-size", "num-workers", "val-batches", "steps-per-epoch"):
         parser.add_argument(f"--{key}", type=int)
     parser.add_argument("--max-episodes-per-source", type=int)
     parser.add_argument("--device", choices=("cuda", "cpu"))
@@ -422,7 +498,16 @@ def main() -> None:
             config["model"][key] = getattr(args, key)
     if args.exp_name is not None:
         config["exp_name"] = args.exp_name
-    for key in ("max_steps", "batch_size", "num_workers", "val_batches", "steps_per_epoch", "device", "precision"):
+    for key in (
+        "max_steps",
+        "num_epochs",
+        "batch_size",
+        "num_workers",
+        "val_batches",
+        "steps_per_epoch",
+        "device",
+        "precision",
+    ):
         if getattr(args, key) is not None:
             config["training"][key] = getattr(args, key)
     if args.output_dir:

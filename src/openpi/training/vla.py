@@ -160,13 +160,14 @@ def get_model_parameters(model):
     )
 
 
-def save_checkpoint(model, optimizer, global_step, config, is_main, data_config, tracker=None):
+def save_checkpoint(model, optimizer, global_step, config, is_main, data_config, tracker=None, *, total_steps=None):
     """Save a checkpoint with model state, optimizer state, and metadata."""
     if not is_main:
         return
 
     # Only save if it's time to save or if it's the final step
-    if (global_step % config.save_interval == 0 and global_step > 0) or global_step == config.num_train_steps:
+    final_step = config.num_train_steps if total_steps is None else total_steps
+    if (global_step % config.save_interval == 0 and global_step > 0) or global_step == final_step:
         # Create temporary directory for atomic checkpoint saving
         final_ckpt_dir = config.checkpoint_dir / f"{global_step}"
         tmp_ckpt_dir = config.checkpoint_dir / f"tmp_{global_step}"
@@ -417,6 +418,9 @@ def train_loop(config: _config.TrainConfig):
     loader, val_loader, data_config, preview_dataset, train_indices = build_datasets(
         config, batch_size=micro_batch * world_size
     )
+    epoch_mode = config.num_train_steps < 0
+    steps_per_epoch = loader.align_optimizer_batches(accumulation) if epoch_mode else 0
+    total_steps = _config.training_steps(config, steps_per_epoch)
 
     # Log sample images to the experiment tracker on first batch
     if tracker is not None and not resuming:
@@ -514,7 +518,7 @@ def train_loop(config: _config.TrainConfig):
     # Optimizer + learning rate schedule from config
     warmup_steps = config.lr_schedule.warmup_steps
     peak_lr = config.lr_schedule.peak_lr
-    decay_steps = config.lr_schedule.decay_steps
+    decay_steps = total_steps if epoch_mode else config.lr_schedule.decay_steps
     end_lr = config.lr_schedule.decay_lr
 
     # Create optimizer with config parameters
@@ -531,6 +535,8 @@ def train_loop(config: _config.TrainConfig):
     global_step = 0
     if resuming:
         global_step = load_checkpoint(model, optim, config.checkpoint_dir, device)
+        if global_step > total_steps:
+            raise ValueError("Training step limit is smaller than the resumed step")
         logging.info(f"Resumed training from step {global_step}")
 
     def lr_schedule(step: int):
@@ -552,7 +558,7 @@ def train_loop(config: _config.TrainConfig):
         )
         logging.info(
             f"Training config: batch_size={config.batch_size}, micro_batch_size={micro_batch}, "
-            f"accumulation={accumulation}, num_train_steps={config.num_train_steps}"
+            f"accumulation={accumulation}, total_steps={total_steps}"
         )
         logging.info(f"Memory optimizations: gradient_checkpointing={enable_gradient_checkpointing}")
         logging.info(
@@ -568,15 +574,13 @@ def train_loop(config: _config.TrainConfig):
         )
         logging.info(f"Training precision: {model_cfg.dtype}")
 
-    # Training loop - iterate until we reach num_train_steps
-    pbar = (
-        tqdm.tqdm(total=config.num_train_steps, initial=global_step, desc="Training", disable=not is_main)
-        if is_main
-        else None
-    )
+    pbar = tqdm.tqdm(total=total_steps, initial=global_step, desc="Training", disable=not is_main) if is_main else None
 
     data_iter = iter(loader)
-    while global_step < config.num_train_steps:
+    if epoch_mode:
+        for _ in range(global_step * accumulation):
+            next(data_iter)
+    while global_step < total_steps:
         for pg in optim.param_groups:
             pg["lr"] = lr_schedule(global_step)
         logged_loss = 0.0
@@ -664,7 +668,7 @@ def train_loop(config: _config.TrainConfig):
 
         global_step += 1
         # Save checkpoint using the new mechanism
-        save_checkpoint(model, optim, global_step, config, is_main, data_config, tracker)
+        save_checkpoint(model, optim, global_step, config, is_main, data_config, tracker, total_steps=total_steps)
         if config.eval_enabled and train_indices is not None and global_step % config.eval_interval == 0:
             _log_validation(model, val_loader, config, device, weight_dtype, global_step, is_main, tracker)
 

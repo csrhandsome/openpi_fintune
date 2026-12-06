@@ -52,6 +52,12 @@ def test_torch_data_loader_infinite():
         _ = next(data_iter)
 
 
+def test_optimizer_batches_end_at_epoch_boundary():
+    loader = _data_loader.TorchDataLoader(list(range(7)), local_batch_size=2, num_batches=4)
+    assert loader.align_optimizer_batches(accumulation=2) == 1
+    assert [batch.tolist() for batch in loader] == [[0, 1], [2, 3], [0, 1], [2, 3]]
+
+
 def test_distributed_sampler_reshuffles_without_overlapping_ranks():
     dataset = list(range(16))
     rank_batches = []

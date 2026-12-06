@@ -422,7 +422,8 @@ class DualCameraForceJEPA(nn.Module):
     Left and right internal gripper cameras share ``context_encoder`` (and
     ``target_encoder`` in EMA mode). Branch A performs masked spatiotemporal
     JEPA prediction across both camera views; Branch B supervises the online
-    encoder on simulation samples with 11-D per-finger FEM labels.
+    encoder on simulation samples with 11-D per-finger FEM labels at each
+    tubelet's last sampled frame.
     """
 
     def __init__(
@@ -613,19 +614,23 @@ class DualCameraForceJEPA(nn.Module):
         else:
             prediction_loss = functional.mse_loss(predictions.float(), targets)
 
-        # Branch B: Current FEM supervision on unmasked online encoder features.
+        # Branch B: FEM supervision per tubelet on unmasked online features.
+        time_steps = self.context_encoder.temporal_size
         fem_loss = left.new_zeros((), dtype=torch.float32)
         fem_mae = left.new_zeros((), dtype=torch.float32)
         fem_valid_fraction = left.new_zeros((), dtype=torch.float32)
         if fem_label is not None and has_fem is not None:
+            expected_shape = (batch_size, time_steps, 2, self.fem_dim)
+            if fem_label.shape != expected_shape:
+                raise ValueError(f"Expected FEM labels shaped {expected_shape}, got {tuple(fem_label.shape)}")
             valid = has_fem.bool()
             fem_valid_fraction = valid.float().mean().detach()
             if valid.any():
-                z_left = self.context_encoder.forward_features(left[valid]).mean(dim=1)
-                z_right = self.context_encoder.forward_features(right[valid]).mean(dim=1)
+                z_left = self.context_encoder.forward_features(left[valid]).unflatten(1, (time_steps, -1)).mean(dim=2)
+                z_right = self.context_encoder.forward_features(right[valid]).unflatten(1, (time_steps, -1)).mean(dim=2)
                 pred_fem_left = self.fem_head(torch.cat((z_left, z_right), dim=-1))
                 pred_fem_right = self.fem_head(torch.cat((z_right, z_left), dim=-1))
-                pred_fem = torch.stack((pred_fem_left, pred_fem_right), dim=1).float()
+                pred_fem = torch.stack((pred_fem_left, pred_fem_right), dim=2).float()
                 target_fem = (fem_label[valid].float() - self.fem_mean) / self.fem_std.clamp_min(1e-6)
                 if self.fem_loss_type == "mse":
                     fem_loss = functional.mse_loss(pred_fem, target_fem)
@@ -636,7 +641,6 @@ class DualCameraForceJEPA(nn.Module):
         jepa_loss = prediction_loss + self.sigreg_weight * regularization
         total_loss = self.jepa_weight * jepa_loss + self.fem_weight * fem_loss
         detached = predictions.detach().float()
-        time_steps = self.context_encoder.temporal_size
         return {
             "loss": total_loss,
             "prediction_loss": prediction_loss,

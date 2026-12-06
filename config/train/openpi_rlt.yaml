@@ -36,9 +36,10 @@ train:
   micro_batch_size: 1       # 每张卡一次前向的 batch；累积步数 = batch_size / (micro_batch_size * num_gpus)
   num_gpus: 1               # sft 使用 DDP，每卡保留完整 VLA/readout；actor_critic 和 force 只能为 1
   num_workers: 2
-  num_train_steps: 5000
+  num_train_steps: -1       # 负数时按 num_epochs 训练，正数时按优化器更新次数训练
+  num_epochs: 6
   log_interval: 100
-  save_interval: 5000       # 注意：num_train_steps 也是 5000，这里等于只在末步存一个
+  save_interval: 5000       # 每 5000 步保存，末步也保存
   overwrite: false
   resume: false
   tracking_backend: swanlab  # swanlab / wandb / none（关闭追踪）

@@ -60,6 +60,7 @@ _TRAIN_FIELD_ORDER = (
     "num_gpus",
     "num_workers",
     "num_train_steps",
+    "num_epochs",
     "log_interval",
     "save_interval",
     "overwrite",
@@ -145,6 +146,7 @@ class TrainConfig:
     num_gpus: int = 1
     num_workers: int = 2
     num_train_steps: int = 30_000
+    num_epochs: int | None = None
     log_interval: int = 100
     save_interval: int = 1000
     overwrite: bool = False
@@ -177,7 +179,6 @@ class TrainConfig:
                 raise ValueError(f"{key} must be a nonempty directory name")
         for key in (
             "batch_size",
-            "num_train_steps",
             "log_interval",
             "save_interval",
             "num_gpus",
@@ -185,6 +186,10 @@ class TrainConfig:
             "eval_num_steps",
         ):
             _positive_int(key, getattr(self, key))
+        if type(self.num_train_steps) is not int or self.num_train_steps == 0:
+            raise ValueError("num_train_steps must be a nonzero integer")
+        if self.num_epochs is not None or self.num_train_steps < 0:
+            _positive_int("num_epochs", self.num_epochs)
         if isinstance(self.val_ratio, bool) or not isinstance(self.val_ratio, int | float):
             raise ValueError("val_ratio must be a number")
         if not 0 <= float(self.val_ratio) < 1:
@@ -294,6 +299,13 @@ def require_world_size(config: TrainConfig) -> int:
             "Run scripts/train.py so it starts the configured number of processes."
         )
     return world
+
+
+def training_steps(config: TrainConfig, steps_per_epoch: int) -> int:
+    if config.num_train_steps > 0:
+        return config.num_train_steps
+    _positive_int("steps_per_epoch", steps_per_epoch)
+    return config.num_epochs * steps_per_epoch
 
 
 def gradient_accumulation(config: TrainConfig, world_size: int) -> tuple[int, int]:

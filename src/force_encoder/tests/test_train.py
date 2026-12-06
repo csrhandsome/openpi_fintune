@@ -9,10 +9,32 @@ import random
 import pytest
 import torch
 from torch.utils.data import Dataset
+import yaml
 
 from force_encoder import train
 from force_encoder.model import ImageJEPA
 from force_encoder.model import load_encoder
+
+
+def test_soft_sim_fem_switch_uses_labeled_data_and_separate_run(tmp_path):
+    source = train.PROJECT_ROOT / "config/train/force_encoder_soft_sim.yaml"
+    raw = yaml.safe_load(source.read_text())
+    default = train.read_config(source)
+    assert default["model"].get("model_type", "image_jepa") == "image_jepa"
+    assert all(not task.get("has_fem") for task in default["data"]["sources"])
+
+    raw["fem"]["enabled"] = True
+    enabled_path = tmp_path / source.name
+    enabled_path.write_text(yaml.safe_dump(raw))
+    enabled = train.read_config(enabled_path)
+    assert enabled["model"]["model_type"] == "dual_fem_jepa"
+    assert enabled["model"]["fem_weight"] == raw["fem"]["weight"]
+    assert enabled["exp_name"] != default["exp_name"]
+    assert enabled["output_dir"] != default["output_dir"]
+    assert enabled["data"]["fem_stats_path"] == str(train.PROJECT_ROOT / raw["fem"]["stats_path"])
+    assert [(task["name"], task["has_fem"], Path(task["root"]).parent) for task in enabled["data"]["sources"]] == [
+        (task["name"], True, train.PROJECT_ROOT / raw["fem"]["dataset_root"]) for task in default["data"]["sources"]
+    ]
 
 
 class SyntheticImages(Dataset):
@@ -113,10 +135,14 @@ def test_checkpoint_loads_weights_only_with_optimizer_and_python_rng(config, tmp
 
 @pytest.mark.parametrize("input_mode", ["single_frame", "spatiotemporal"])
 @pytest.mark.parametrize("target_mode", ["ema", "sigreg"])
-def test_cpu_training_and_interrupted_resume_match(config, tmp_path, monkeypatch, input_mode, target_mode):
+@pytest.mark.parametrize("epoch_mode", [False, True])
+def test_cpu_training_and_interrupted_resume_match(config, tmp_path, monkeypatch, input_mode, target_mode, epoch_mode):
     config["model"].update(
         input_mode=input_mode, num_frames=4, tubelet_size=2, target_mode=target_mode, sigreg_num_proj=16
     )
+    if epoch_mode:
+        config["training"].update(max_steps=-1, num_epochs=2, steps_per_epoch=None, batch_size=5)
+    total_steps = 6 if epoch_mode else 4
     reference = copy.deepcopy(config)
     reference["output_dir"] = str(tmp_path / "reference")
     train.run(reference)
@@ -137,7 +163,7 @@ def test_cpu_training_and_interrupted_resume_match(config, tmp_path, monkeypatch
     assert torch.load(checkpoint_path, weights_only=True)["step"] == 2
     train.run(config, resume=str(checkpoint_path))
     resumed = torch.load(checkpoint_path, weights_only=True)
-    assert resumed["step"] == 4
+    assert resumed["step"] == total_steps
     for name, tensor in reference_checkpoint["model"].items():
         assert torch.equal(tensor, resumed["model"][name]), name
     for parameter, state in reference_checkpoint["optimizer"]["state"].items():
@@ -145,8 +171,41 @@ def test_cpu_training_and_interrupted_resume_match(config, tmp_path, monkeypatch
             assert torch.equal(value, resumed["optimizer"]["state"][parameter][name])
     assert (tmp_path / "training/best.pt").is_file()
     records = [json.loads(line) for line in (tmp_path / "training/metrics.jsonl").read_text().splitlines()]
-    assert [record["step"] for record in records if "loss" in record] == [1, 2, 3, 4]
+    updates = [record for record in records if "loss" in record]
+    assert [record["step"] for record in updates] == list(range(1, total_steps + 1))
+    if epoch_mode:
+        assert [record["epoch"] for record in updates] == [1, 1, 1, 2, 2, 2]
+        num_frames = train.make_dataset(config, "train").num_frames
+        assert [record["frames_per_step"] for record in updates] == [5 * num_frames, 5 * num_frames, 2 * num_frames] * 2
     assert all(math.isfinite(record.get("loss", record.get("val/loss"))) for record in records)
+
+
+@pytest.mark.parametrize("save_every_step", [-1, 5])
+def test_checkpoint_cadence(config, monkeypatch, save_every_step):
+    config["training"].update(max_steps=-1, num_epochs=11, steps_per_epoch=1, save_every_step=save_every_step)
+    config["training"]["save_every_epochs"] = 5 if save_every_step < 0 else 3
+    writes = []
+    original_save = train.save_checkpoint
+
+    def record_save(path, model, optimizer, step, config, best_loss):
+        if path.name == "latest.pt":
+            writes.append(step)
+        original_save(path, model, optimizer, step, config, best_loss)
+
+    monkeypatch.setattr(train, "save_checkpoint", record_save)
+    train.run(config)
+    output = Path(config["output_dir"])
+    assert writes == [5, 10, 11]
+    if save_every_step > 0:
+        assert list(output.glob("epoch_*.pt")) == []
+        return
+    assert sorted(path.name for path in output.glob("epoch_*.pt")) == [
+        "epoch_0005.pt",
+        "epoch_0010.pt",
+        "epoch_0011.pt",
+    ]
+    assert (output / "latest.pt").samefile(output / "epoch_0011.pt")
+    assert any((output / "best.pt").samefile(path) for path in output.glob("epoch_*.pt"))
 
 
 def test_progress_bar_and_tracker_receive_the_same_records(config, monkeypatch):

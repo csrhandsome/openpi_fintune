@@ -123,12 +123,18 @@ def test_dual_camera_force_jepa_forward_backward_and_export(tmp_path, input_mode
     shape = (2, 3, 32, 32) if input_mode == "single_frame" else (2, 3, 4, 32, 32)
     left = torch.randn(shape)
     right = torch.randn(shape)
-    fem_label = torch.randn(2, 2, 11)
+    time_steps = 1 if input_mode == "single_frame" else 2
+    fem_label = torch.randn(2, time_steps, 2, 11)
     has_fem = torch.tensor([True, False])
 
+    fem_outputs = []
+    hook = model.fem_head.register_forward_hook(lambda _module, _inputs, result: fem_outputs.append(result.detach()))
     out = model(left, right, fem_label=fem_label, has_fem=has_fem, generator=torch.Generator().manual_seed(4))
+    hook.remove()
     assert torch.isfinite(out["loss"])
-    assert out["fem_loss"].item() > 0
+    assert [result.shape for result in fem_outputs] == [(1, time_steps, 11)] * 2
+    expected_loss = torch.nn.functional.smooth_l1_loss(torch.stack(fem_outputs, dim=2), fem_label[:1] / 2)
+    torch.testing.assert_close(out["fem_loss"], expected_loss)
     assert out["fem_valid_fraction"].item() == pytest.approx(0.5)
     out["loss"].backward()
 
@@ -153,38 +159,53 @@ def test_dual_camera_force_jepa_forward_backward_and_export(tmp_path, input_mode
     assert model.encode(left, right).shape == (2, 2, 24)
 
 
-def test_paired_dataset_and_compute_norm_stats_fem(tmp_path):
+@pytest.mark.parametrize("clip_frame_step", [1, 2])
+def test_paired_dataset_and_compute_norm_stats_fem(tmp_path, clip_frame_step):
     sim_root = tmp_path / "sim_task"
     real_root = tmp_path / "real_task"
-    _make_synthetic_lerobot_v3(sim_root, with_fem=True, num_episodes=3, ep_len=10)
-    _make_synthetic_lerobot_v3(real_root, with_fem=False, num_episodes=3, ep_len=10)
+    ep_len = 35
+    _make_synthetic_lerobot_v3(sim_root, with_fem=True, num_episodes=3, ep_len=ep_len)
+    _make_synthetic_lerobot_v3(real_root, with_fem=False, num_episodes=3, ep_len=ep_len)
 
-    ds = PairedTactileFemDataset(
-        sources=[
-            {"name": "sim", "root": str(sim_root), "has_fem": True},
-            {"name": "real", "root": str(real_root), "has_fem": False},
-        ],
-        image_size=32,
+    ds = train.make_dataset(
+        {
+            "seed": 42,
+            "model": {
+                "model_type": "dual_fem_jepa",
+                "input_mode": "spatiotemporal",
+                "image_size": 32,
+                "num_frames": 16,
+                "tubelet_size": 2,
+            },
+            "data": {
+                "sources": [
+                    {"name": "sim", "root": str(sim_root), "has_fem": True},
+                    {"name": "real", "root": str(real_root), "has_fem": False},
+                ],
+                "val_fraction": 0.0,
+                "frame_stride": 2,
+                "clip_frame_step": clip_frame_step,
+            },
+        },
         split="all",
-        val_fraction=0.0,
-        frame_stride=2,
-        num_frames=4,
-        clip_frame_step=2,
     )
-    # sim has 2 camera pairs x 3 episodes x 2 clips = 12; real has 1 pair x 3 x 2 = 6
-    assert len(ds) == 18
-    sim_sample = ds[0]
-    assert sim_sample["left"].shape == (3, 4, 32, 32)
-    assert sim_sample["right"].shape == (3, 4, 32, 32)
-    assert sim_sample["fem_label"].shape == (2, 11)
+    assert isinstance(ds, PairedTactileFemDataset)
+    clips_per_pair = (ep_len - 1 - 15 * clip_frame_step) // 2 + 1
+    assert len(ds) == 9 * clips_per_pair
+    # The second arm's second clip starts at frame 2.
+    sim_sample = ds[clips_per_pair + 1]
+    assert sim_sample["left"].shape == (3, 16, 32, 32)
+    assert sim_sample["right"].shape == (3, 16, 32, 32)
+    assert sim_sample["fem_label"].shape == (8, 2, 11)
     assert bool(sim_sample["has_fem"]) is True
-    # Clip starts at frame 0 with 4 frames, step 2 -> last frame is 6; arm 0 of frame 6
-    expected = np.arange(30 * 2 * 2 * 11, dtype=np.float32).reshape(30, 2, 2, 11)[6, 0]
+    label_frames = [3, 5, 7, 9, 11, 13, 15, 17] if clip_frame_step == 1 else [4, 8, 12, 16, 20, 24, 28, 32]
+    labels = np.arange(3 * ep_len * 2 * 2 * 11, dtype=np.float32).reshape(-1, 2, 2, 11)
+    expected = labels[label_frames, 1]
     assert torch.allclose(sim_sample["fem_label"], torch.from_numpy(expected))
 
     real_sample = ds[-1]
     assert bool(real_sample["has_fem"]) is False
-    assert torch.equal(real_sample["fem_label"], torch.zeros(2, 11))
+    assert torch.equal(real_sample["fem_label"], torch.zeros(8, 2, 11))
 
     # Test compute_norm_stats_fem.py
     scripts_dir = Path(__file__).resolve().parents[3] / "scripts"
@@ -196,7 +217,7 @@ def test_paired_dataset_and_compute_norm_stats_fem(tmp_path):
         rc = fem_stats.main(["--roots", str(sim_root), "--output", str(stats_out)])
         assert rc == 0
         payload = json.loads(stats_out.read_text())
-        assert payload["count"] == 30 * 2 * 2
+        assert payload["count"] == 3 * ep_len * 2 * 2
         assert len(payload["mean"]) == 11
         assert len(payload["std"]) == 11
     finally:
@@ -219,7 +240,7 @@ class _SyntheticPairedDataset(Dataset):
         return {
             "left": torch.randn(shape, generator=gen),
             "right": torch.randn(shape, generator=gen),
-            "fem_label": torch.randn((2, 11), generator=gen) if is_sim else torch.zeros(2, 11),
+            "fem_label": torch.randn((2, 2, 11), generator=gen) if is_sim else torch.zeros(2, 2, 11),
             "has_fem": torch.tensor(is_sim, dtype=torch.bool),
         }
 

@@ -1,16 +1,20 @@
 # ViT-Base/16 spatiotemporal JEPA over soft_sim RoboTwin 5-view FEM datasets.
-# Presets all 44 enabled tasks from soft_sim/configs/robotwin_collection.yaml
-# (6 disabled tasks out of 50: blocks_ranking_size, dump_bin_bigbin, handover_mic,
-# open_laptop, place_can_basket, place_object_basket).
-# Run from the project root after linking data/soft_sim_packed:
-#   PYTHONPATH=src .venv/bin/python -m force_encoder.setup_data \
-#     --soft-sim-root /data/three_soft_sim/datasets_packed
+# Uses the 44 configured SoftSim tasks.
+# On 4090, data/soft_sim_packed points to /media/sustechdl/HIKSEMI/soft_sim/datasets_packed.
 name: force_encoder
 project_name: openpi
-exp_name: jepa_video16_tube2_ema_soft_sim_packed
+exp_name: jepa_video16_tube2_ema_soft_sim_packed_5090_20epochs_20261204
 tracking_backend: swanlab  # swanlab / wandb / none（关闭追踪）
 seed: 42
-output_dir: checkpoints/force_encoder/jepa_video16_tube2_ema_soft_sim_packed
+output_dir: checkpoints/force_encoder/jepa_video16_tube2_ema_soft_sim_packed_5090_20epochs_20261204
+fem:
+  # Enable paired finger-camera clips and supervised FEM regression on the same tasks.
+  enabled: true
+  weight: 1.0
+  dataset_root: /home/sustechdl/code/threecheng/openpi-force/data/soft_sim_fem
+  stats_path: /home/sustechdl/code/threecheng/openpi-force/data/soft_sim_fem/train_norm_stats.json
+  exp_name: jepa_video16_tube2_ema_soft_sim_fem_4090_20epochs
+  output_dir: checkpoints/force_encoder/jepa_video16_tube2_ema_soft_sim_fem_4090_20epochs
 data:
   # The repacker publishes each task after verifying shared Parquet and MP4 shards.
   # These native LeRobot v3.0 datasets have no verified.json.
@@ -117,7 +121,8 @@ data:
   # Hold out test episodes from SSL as well as downstream head training.
   test_fraction: 0.05
   frame_stride: 5
-  # Gap between frames WITHIN a clip; frame_stride above is the gap between clip starts.
+  # Within a clip, 1 uses consecutive frames and 2 skips one frame between samples.
+  # frame_stride above is the interval between clip starts.
   clip_frame_step: 2
   max_episodes_per_source: null
 model:
@@ -145,12 +150,13 @@ model:
 training:
   device: cuda
   precision: bf16
-  # Number of clips, not number of frames (8 clips = 128 images per update).
+  # Number of single-camera clips or paired clips, depending on fem.enabled.
   batch_size: 8
   num_workers: 4
-  # A fixed-length epoch, drawing equally from each dataset with replacement.
-  steps_per_epoch: 1000
-  max_steps: 100000
+  # null shuffles all training clips once per epoch. An integer uses balanced sampling.
+  steps_per_epoch: null
+  max_steps: -1  # A negative value enables num_epochs.
+  num_epochs: 20
   learning_rate: 0.0003
   min_learning_rate: 0.000001
   warmup_steps: 2000
@@ -162,4 +168,5 @@ training:
   log_every: 20
   validate_every: 1000
   val_batches: 20
-  save_every: 1000
+  save_every_step: -1  # A negative value enables save_every_epochs.
+  save_every_epochs: 5

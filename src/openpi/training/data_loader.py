@@ -1,4 +1,5 @@
 from collections.abc import Iterator, Sequence
+from itertools import islice
 import logging
 import multiprocessing
 import os
@@ -40,6 +41,10 @@ class DataLoader(Protocol[T_co]):
 
     def __iter__(self) -> Iterator[T_co]:
         raise NotImplementedError("Subclasses of DataLoader should implement __iter__.")
+
+    def align_optimizer_batches(self, accumulation: int) -> int:
+        """Use complete optimizer batches and return their number per epoch."""
+        raise NotImplementedError("Subclasses of DataLoader should implement align_optimizer_batches.")
 
 
 class TransformedDataset(Dataset[T_co]):
@@ -464,6 +469,7 @@ class TorchDataLoader:
             raise ValueError(f"Local batch size ({local_batch_size}) is invalid for dataset size ({len(dataset)}).")
         self._num_batches = num_batches
         self._repeat = repeat
+        self._epoch_batch_limit = None
 
         mp_context = None
         if num_workers > 0:
@@ -489,13 +495,18 @@ class TorchDataLoader:
     def torch_loader(self) -> torch.utils.data.DataLoader:
         return self._data_loader
 
+    def align_optimizer_batches(self, accumulation: int) -> int:
+        steps = len(self._data_loader) // accumulation
+        self._epoch_batch_limit = steps * accumulation
+        return steps
+
     def __iter__(self):
         num_items = 0
         epoch = 0
         while True:
             if isinstance(self._data_loader.sampler, torch.utils.data.distributed.DistributedSampler):
                 self._data_loader.sampler.set_epoch(epoch)
-            data_iter = iter(self._data_loader)
+            data_iter = islice(self._data_loader, self._epoch_batch_limit)
             while True:
                 if self._num_batches is not None and num_items >= self._num_batches:
                     return
@@ -528,6 +539,9 @@ class DataLoaderImpl(DataLoader):
 
     def data_config(self) -> _config.DataConfig:
         return self._data_config
+
+    def align_optimizer_batches(self, accumulation: int) -> int:
+        return self._data_loader.align_optimizer_batches(accumulation)
 
     def __iter__(self):
         for batch in self._data_loader:

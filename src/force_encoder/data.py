@@ -583,8 +583,8 @@ class PairedTactileFemDataset(LeRobotTactileDataset):
     """Dual-camera (left/right finger) tactile dataset with optional FEM labels.
 
     Each sample corresponds to one gripper's paired left/right internal RGB
-    clips and, when ``has_fem: true`` on the source, the corresponding ``[2, 11]``
-    FEM physical state label at the final frame of the clip.
+    clips and, when ``has_fem: true`` on the source, the FEM labels at the
+    last sampled frame of each tubelet, shaped ``[time, 2, fem_dim]``.
     """
 
     def __init__(
@@ -608,8 +608,13 @@ class PairedTactileFemDataset(LeRobotTactileDataset):
         num_frames: int = 1,
         clip_frame_step: int = 1,
         fem_dim: int = 11,
+        tubelet_size: int = 1,
     ) -> None:
+        if tubelet_size < 1 or num_frames % tubelet_size:
+            raise ValueError("num_frames must be divisible by a positive tubelet_size")
         self.fem_dim = fem_dim
+        self.num_tubelets = num_frames // tubelet_size
+        self._fem_frame_offsets = np.arange(tubelet_size - 1, num_frames, tubelet_size) * clip_frame_step
         self._fem_labels: OrderedDict[tuple[str, int, str], np.ndarray] = OrderedDict()
         super().__init__(
             sources=sources,
@@ -777,7 +782,9 @@ class PairedTactileFemDataset(LeRobotTactileDataset):
         eligible = [row for row in selected if int(row["length"]) >= self.clip_span]
         start = self._ends[-1] if self._ends else 0
 
-        def _make_cam(row: dict[str, Any], key: str, data_path: Path, episode_index: int, length: int) -> _CameraEpisode:
+        def _make_cam(
+            row: dict[str, Any], key: str, data_path: Path, episode_index: int, length: int
+        ) -> _CameraEpisode:
             prefix = f"videos/{key}/"
             video_path = root / info.get("video_path", _VIDEO_PATH).format(
                 video_key=key,
@@ -875,16 +882,15 @@ class PairedTactileFemDataset(LeRobotTactileDataset):
         left = self._decode_camera(record.left, frame_index)
         right = self._decode_camera(record.right, frame_index)
         if record.has_fem:
-            label_frame = frame_index + (self.num_frames - 1) * self.clip_frame_step
+            label_frames = frame_index + self._fem_frame_offsets
             ep_labels = self._episode_fem_labels(record)
-            frame_label = ep_labels[label_frame]
+            labels = ep_labels[label_frames]
             if record.fem_arm_index is not None:
-                frame_label = frame_label[record.fem_arm_index]
-            fem_label = torch.from_numpy(np.asarray(frame_label, dtype=np.float32).copy())
-            has_fem = torch.tensor(True, dtype=torch.bool)
+                labels = labels[:, record.fem_arm_index]
+            fem_label = torch.from_numpy(labels)
         else:
-            fem_label = torch.zeros((2, self.fem_dim), dtype=torch.float32)
-            has_fem = torch.tensor(False, dtype=torch.bool)
+            fem_label = torch.zeros((self.num_tubelets, 2, self.fem_dim), dtype=torch.float32)
+        has_fem = torch.tensor(record.has_fem, dtype=torch.bool)
         return {"left": left, "right": right, "fem_label": fem_label, "has_fem": has_fem}
 
     def close(self) -> None:

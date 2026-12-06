@@ -14,6 +14,7 @@ from openpi.rlt.force_rlt.learner import ChunkLearner
 from openpi.rlt.force_rlt.learner import LearnerConfig
 from openpi.rlt.force_rlt.networks import NetworkConfig
 from openpi.rlt.force_rlt.replay import ReplayJournal
+from openpi.rlt.replay import replay_epoch_batches
 
 
 def train_from_config(config):
@@ -64,9 +65,16 @@ def train_from_config(config):
     )
     if learner.config != learner_config:
         raise ValueError("Force checkpoint settings differ from YAML (including force.enabled and replay layout)")
-    for step in range(config.num_train_steps):
-        indices = rng.integers(0, len(records), size=settings.batch_size)
-        metrics = learner.update([records[index] for index in indices])
+    batch_size = settings.batch_size
+    if config.num_train_steps < 0:
+        batches = replay_epoch_batches(records, batch_size, config.num_epochs, rng)
+    else:
+        batches = (
+            [records[index] for index in rng.integers(0, len(records), size=batch_size)]
+            for _ in range(config.num_train_steps)
+        )
+    for step, batch in enumerate(batches):
+        metrics = learner.update(batch)
         if step == 0 or (step + 1) % config.log_interval == 0:
             print(json.dumps({"step": learner.steps, "force_enabled": config.rlt.force.enabled, **metrics}))
         if (step + 1) % config.save_interval == 0:

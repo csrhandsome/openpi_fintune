@@ -47,9 +47,10 @@ train:
   micro_batch_size: null    # null：每卡一次处理 batch_size / num_gpus，不累积；整数：每卡前向 batch，单/多卡均可累积
   num_gpus: 1               # 启动 DDP；每卡保留完整 VLA，分配不同数据并同步梯度，不切分模型
   num_workers: 2
-  num_train_steps: 30000
+  num_train_steps: -1        # 负数时按 num_epochs 训练，正数时按优化器更新次数训练
+  num_epochs: 6
   log_interval: 100
-  save_interval: 5000        # 每 5000 步存一个（30000 步共 6 个）；末步必定保存
+  save_interval: 5000        # 每 5000 步保存，末步也保存
   overwrite: false
   resume: false
   tracking_backend: swanlab  # swanlab / wandb / none（关闭追踪）
