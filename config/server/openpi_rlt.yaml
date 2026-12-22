@@ -1,7 +1,7 @@
 # 冻结 VLA/readout；在线训练小 actor–critic 或评估已训练 actor。
 # 客户端须使用 openpi_client.rlt_client_policy.RLTClientPolicy 回传执行结果。
 mode: rlt                   # rlt：普通在线 RL；force：读取 train_config 的 force/force_stage 部署接触策略
-train_config: config/train/openpi_rlt.yaml
+train_config: config/train/vla/openpi_rlt.yaml
 checkpoint: null             # 默认 train YAML 的 rlt.vla_checkpoint；须设置其中一处
 readout: null                # force 默认 rlt.force_stage.readout_dir；其余默认 train YAML 的 rlt.output_dir/readout_dir
 use_torch_compile: false  # true：编译 CUDA VLA 去噪步骤；首次请求编译，需预热

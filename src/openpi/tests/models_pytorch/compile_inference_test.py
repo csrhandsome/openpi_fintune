@@ -23,12 +23,12 @@ def test_compile_yaml_requires_boolean(value):
 
 def test_compile_yaml_and_cli_override(tmp_path):
     path = tmp_path / "server.yaml"
-    path.write_text("train_config: config/train/openpi.yaml\nuse_torch_compile: true\nuse_triton: false\n")
+    path.write_text("train_config: config/train/vla/openpi.yaml\nuse_torch_compile: true\nuse_triton: false\n")
     settings = runner.load_settings(runner.Args(config=str(path)))
     assert settings.use_torch_compile is True
     assert settings.use_triton is False
     assert runner.load_settings(runner.Args(config=str(path), use_torch_compile=False)).use_torch_compile is False
-    path.write_text("train_config: config/train/openpi.yaml\nuse_torch_compile: false\n")
+    path.write_text("train_config: config/train/vla/openpi.yaml\nuse_torch_compile: false\n")
     assert runner.load_settings(runner.Args(config=str(path), use_torch_compile=True)).use_torch_compile is True
 
 

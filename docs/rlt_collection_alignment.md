@@ -13,7 +13,7 @@
 BASE/RL/HUMAN 均保留。未标阶段或成败的回合不导入；`--include-noncritical` 显式保留全任务，
 两种范围使用不同输出目录。Python API 需传 `critical_phase_only=True`。
 以下第 6 节关于离线 builder 不支持阶段裁剪的描述为实现前状态，当前用法见
-[模块说明](../src/openpi/rlt/README.md)。普通在线 RPC 的非关键段入库及 HUMAN 后结束限制仍未改变；
+[模块说明](../src/openpi/rlt/README.md)。普通在线 RPC 已支持满 chunk 人工接管后同回合恢复策略（`source="HUMAN"` 或逐步 `source_chunk`），但非关键段入库过滤仍未改变；
 本次手柄交互用于采集端保存并离线重建 replay，不代表已接通在线 RPC。
 
 ## 1. 先区分完整示教数据与训练 replay
@@ -54,8 +54,8 @@ BASE/RL/HUMAN 均保留。未标阶段或成败的回合不导入；`--include-n
 | 非关键阶段入库 | 标记 `drop_transition=True`，构建 replay 时排除 | `observe` 仍追加 draft，`end_episode` 将本轮 drafts 一起提交 |
 | warmup 计数 | learner 统计训练 replay 的大小；正常由此 ROS 链路构建时只含关键段 | learner 统计整个 buffer 的大小，不能自动区分关键/非关键条目 |
 | `c` / `t` 操作入口 | 有 ROS 键盘客户端、阶段信号与遥操作切换 | 当前 RLT helper 提供 RPC，不包含原仓库的键盘/ROS 控制实现 |
-| 人工动作来源 | 逐控制步记录 `HUMAN`，混合窗口为 `MIXED` | 在线一次 `observe` 的所有有效动作使用同一个来源，可显式传 `HUMAN` |
-| 人工交回策略 | 支持同回合接管、恢复策略和重新规划 | `HUMAN` 反馈后必须结束本回合，不能直接继续 `infer` |
+| 人工动作来源 | 逐控制步记录 `HUMAN`，混合窗口为 `MIXED` | 在线 `observe` 支持整块 `source="HUMAN"` 与逐步 `source_chunk`（混合窗口记为 `MIXED`） |
+| 人工交回策略 | 支持同回合接管、恢复策略和重新规划 | 满 `chunk_len` 的 `HUMAN`/混合接管后可直接继续 `infer` 恢复策略（`BASE/RL → HUMAN → RL`）；不足 `chunk_len` 仍须结束回合 |
 | 离线混合数据 | 可记录并构建逐步来源的回放 | 离线导入支持 `RL → HUMAN → RL`；这不表示在线 RPC 已支持同回合恢复 |
 
 当前 `critical_phase_only` 只控制动作来源，没有把阶段信息带到 pending transition 和入库筛选中。单独把它改成 `true`，不能使 warmup 只统计关键段。原仓库的 learner 也不会重新识别外部导入 replay 的阶段；“只含关键段”依赖上游正确筛选。
@@ -99,7 +99,7 @@ BASE/RL/HUMAN 均保留。未标阶段或成败的回合不导入；`--include-n
 
 两边 actor 的 BC 都对人工步使用实际人工动作作为目标，对自主策略步使用 VLA reference 作为目标；critic 使用实际执行动作。原仓库还支持可选分层采样，为人工干预池分配采样比例；当前普通 replay 使用均匀有放回采样。
 
-当前在线接口可用 `observe(..., source="HUMAN")` 回传一次人工执行反馈，然后必须 `end_episode`，由调用方明确给成败标签。该边界限制与原仓库同回合 `RL → HUMAN → RL` 的行为不同；不要把人为切段自动等同于一次任务失败。需要连续接管并恢复策略时，还需补齐在线协议和执行端控制。
+当前在线接口已支持在执行满 `execution_horizon` 步后通过 `observe(..., source="HUMAN")` 或逐步 `source_chunk` 回传人工接管反馈，并在同一回合内继续 `infer()` 恢复 `BASE`/`RL` 策略（`BASE/RL → HUMAN → RL`）；仅当执行步数少于 `execution_horizon` 时才须立即结束回合。接管本身不代表任务失败，成败仍由调用方在 `end_episode` 显式标注。注意 `data_collect` 执行端目前尚未接通 `RLTClientPolicy` 在线 RPC，仍需在接入在线协议时配合发送接管反馈。
 
 ## 6. 当前 data_collect 离线数据能复用到哪里
 

@@ -1,6 +1,6 @@
 # VLA 验证集与动作 MSE 检查
 
-当前普通 VLA 训练已经接入整条轨迹切分与去噪后动作 MSE。检查范围是 `config/train/openpi.yaml`、数据加载器、Pi0 Euler 采样器以及训练中的验证调用。
+当前普通 VLA 训练已经接入整条轨迹切分与去噪后动作 MSE。检查范围是 `config/train/vla/openpi.yaml`、数据加载器、Pi0 Euler 采样器以及训练中的验证调用。
 
 训练 YAML 中配置 `eval_enabled: false`、`val_ratio: 0.05`、`split_seed: 42`、`eval_interval: 500`、`eval_num_steps: 10`。将 `eval_enabled` 改为 `true` 才启用下面的验证切分与评估；缺少开关的旧配置也默认关闭。配置解析、命令行覆盖和 checkpoint 配置快照均保留这些字段。`val_ratio: 0` 也关闭验证。
 

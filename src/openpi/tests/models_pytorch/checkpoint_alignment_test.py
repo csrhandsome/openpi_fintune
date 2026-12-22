@@ -236,13 +236,15 @@ def test_peft_initial_output_and_checkpoint_roundtrip(tiny_backbone, tmp_path, p
 
 @pytest.mark.parametrize("lora_mode", ["lora_only", "openpi"])
 @pytest.mark.parametrize("precision", ["float32", "bfloat16"])
-def test_lora_training_updates_selected_weights(tiny_backbone, lora_mode, precision):
+@pytest.mark.parametrize("pi05", [False, True])
+def test_lora_training_updates_selected_weights(tiny_backbone, lora_mode, precision, pi05):
     del tiny_backbone
     config = pi0_config.Pi0Config(
         paligemma_variant="dummy",
         action_expert_variant="dummy",
         action_horizon=2,
         dtype=precision,
+        pi05=pi05,
         is_lora=True,
         lora_mode=lora_mode,
         lora_rank=2,
@@ -251,6 +253,10 @@ def test_lora_training_updates_selected_weights(tiny_backbone, lora_mode, precis
     # Real training loads a pretrained, nonzero SigLIP output head.
     with torch.no_grad():
         network.img.head.weight.normal_(std=0.02)
+        # Simulate pretrained PI0.5 gates. Zero-initialized gates block the vision gradient.
+        for name, param in network.llm.named_parameters():
+            if name.endswith("ada_modulation.weight"):
+                param.normal_(std=0.02)
     network.to_bfloat16_for_selected_params(precision)
     network.apply_lora_freeze()
     network.to_bfloat16_for_selected_params(precision)

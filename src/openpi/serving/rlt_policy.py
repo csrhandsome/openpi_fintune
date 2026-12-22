@@ -162,6 +162,29 @@ class OnlineRLTPolicy:
             "execution_horizon": self.spec.chunk_len,
         }
 
+    @staticmethod
+    def _resolve_sources(request, count: int, proposal_source: str) -> list[str]:
+        allowed = {proposal_source, "HUMAN"}
+        source = request.get("source")
+        source_chunk = request.get("source_chunk")
+        if source_chunk is None:
+            resolved = proposal_source if source is None else source
+            if resolved not in allowed:
+                raise ValueError("Feedback source must match the proposal or identify HUMAN intervention")
+            return [resolved] * count
+        if isinstance(source_chunk, (str, bytes)) or not hasattr(source_chunk, "__len__"):
+            raise ValueError("source_chunk must be a per-step sequence matching executed_actions")
+        steps = [str(item) for item in source_chunk]
+        if len(steps) != count:
+            raise ValueError("source_chunk length must match executed_actions")
+        if any(item not in allowed for item in steps):
+            raise ValueError("Each source_chunk entry must match the proposal or identify HUMAN intervention")
+        if source is not None:
+            summary = steps[0] if len(set(steps)) == 1 else "MIXED"
+            if source != summary:
+                raise ValueError("Feedback source conflicts with source_chunk")
+        return steps
+
     def _observe(self, request):
         if not self.config.collect.enabled:
             raise ValueError("Execution feedback is only required when collection is enabled")
@@ -175,16 +198,14 @@ class OnlineRLTPolicy:
         if actual.ndim != 2 or not 0 < len(actual) <= self.spec.chunk_len:
             raise ValueError("executed_actions must contain 1..execution_horizon acknowledged targets")
         actual = finite_array(actual, (len(actual), self.spec.action_dim), "executed_actions")
-        source = request.get("source", self.pending["source"])
-        if source not in {self.pending["source"], "HUMAN"}:
-            raise ValueError("Feedback source must match the proposal or identify HUMAN intervention")
-        next_result, next_feature = self._features(request.get("next_observation"))
         count = len(actual)
+        step_sources = self._resolve_sources(request, count, self.pending["source"])
+        next_result, next_feature = self._features(request.get("next_observation"))
         executed = np.repeat(actual[-1][None], self.spec.chunk_len, axis=0)
         executed[:count] = actual
         mask = np.arange(self.spec.chunk_len) < count
         sources = np.full(self.spec.chunk_len, "PAD", dtype="U5")
-        sources[:count] = source
+        sources[:count] = step_sources
         current = self.pending["feature"]
         record = RLTTransition(
             episode_id=self.episode_id,
@@ -207,8 +228,8 @@ class OnlineRLTPolicy:
         self.drafts.append((record, self.pending["version"]))
         self.pending = None
         self.cached = (next_result, next_feature)
-        # End at a partial execution or intervention boundary; never cross it.
-        self.ending = count < self.spec.chunk_len or source == "HUMAN"
+        # Only partial executions (< chunk_len) must terminate; full HUMAN/MIXED chunks may resume policy.
+        self.ending = count < self.spec.chunk_len
         return {**self.status(), "observed_step_id": record.step_id}
 
     def _end(self, request):

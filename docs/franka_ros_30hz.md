@@ -1,6 +1,6 @@
 # Franka Panda 训练配置
 
-训练环境使用 Python 3.12、PyTorch 和 `lerobot[dataset]==0.6.1`，读取采集端 v3.0 Parquet 数据。训练入口为 `scripts/train.py`，服务入口为 `scripts/server.py`；普通配置位于仓库根目录 `config/train/openpi.yaml`，RLT 配置位于 `config/train/openpi_rlt.yaml`。
+训练环境使用 Python 3.12、PyTorch 和 `lerobot[dataset]==0.6.1`，读取采集端 v3.0 Parquet 数据。训练入口为 `scripts/train.py`，服务入口为 `scripts/server.py`；普通配置位于仓库根目录 `config/train/vla/openpi.yaml`，RLT 配置位于 `config/train/vla/openpi_rlt.yaml`。
 
 ## 字段与动作维度
 
@@ -27,9 +27,9 @@ XYZ 用米，RPY 用弧度。EE-delta 训练折返姿态差，推理还原绝对
 YAML 中的预训练权重和输出路径相对仓库根目录解析。先设置 `data.repo_id`。`pytorch_weight_path` 下没有 Torch 权重时，训练会从 `jax_weight_path` 的官方 JAX checkpoint 转一次。再用同一配置计算归一化和训练：
 
 ```bash
-uv run scripts/compute_norm_stats.py --config config/train/openpi.yaml
-uv run scripts/train.py --config config/train/openpi.yaml
-uv run scripts/server.py --config config/train/openpi.yaml --port 8001
+uv run scripts/compute_norm_stats.py --config config/train/vla/openpi.yaml
+uv run scripts/train.py --config config/train/vla/openpi.yaml
+uv run scripts/server.py --config config/train/vla/openpi.yaml --port 8001
 ```
 
 默认普通 VLA 输出为 `checkpoints/openpi/ee/<step>`，归一化为 `data/assets/openpi/<repo_id>`。每次运行和保存的 checkpoint 都有实际生效的 `config.yaml`。

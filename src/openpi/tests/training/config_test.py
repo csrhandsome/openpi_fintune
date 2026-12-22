@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from openpi import transforms
+from openpi.training import base_weights
 from openpi.training import config
 from openpi.training import runner
 from openpi.training.validation import validate_dataset
@@ -50,7 +51,7 @@ def test_yaml_cli_and_paths_are_independent_of_cwd(tmp_path, monkeypatch, train_
     default = config.get_config()
     yaml_config = train_yaml()
     assert default.name == yaml_config["name"]
-    assert default.exp_name == yaml_config["exp_name"]
+    assert default.exp_name == yaml_config["exp_name"].replace("{variant}", "pi05")
     for key in ("is_lora", "lora_rank", "lora_mode"):
         assert getattr(default.model, key) == yaml_config["model"][key]
     for key in (
@@ -76,7 +77,7 @@ def test_yaml_cli_and_paths_are_independent_of_cwd(tmp_path, monkeypatch, train_
     selected = config.cli(
         [
             "--config",
-            "config/train/openpi_rlt.yaml",
+            "config/train/vla/openpi_rlt.yaml",
             "--batch-size",
             "8",
             "--model.action-horizon",
@@ -238,3 +239,22 @@ def test_yaml_lora_mode_and_legacy_default(tmp_path, mode):
     assert config.get_config(_yaml(tmp_path, model=model)).model.lora_mode == mode
     del model["lora_mode"]
     assert config.get_config(_yaml(tmp_path, model=model)).model.lora_mode == "lora_only"
+
+
+@pytest.mark.parametrize("pi05", [False, True])
+def test_yaml_model_switch(tmp_path, train_yaml, pi05, monkeypatch):
+    monkeypatch.delenv("OPENPI_PYTORCH_WEIGHT_PATH", raising=False)
+    monkeypatch.delenv("OPENPI_JAX_WEIGHT_PATH", raising=False)
+    for name in ("openpi", "openpi_rlt"):
+        values = train_yaml(name)
+        assert values["model"]["pi05"] is True
+        values["model"]["pi05"] = pi05
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(yaml.safe_dump(values))
+        cfg = config.get_config(path)
+        variant = "pi05" if pi05 else "pi0"
+        assert cfg.exp_name.startswith(variant + "_")
+        assert cfg.model.discrete_state_input is False
+        assert cfg.model.max_token_len == (200 if pi05 else 48)
+        assert base_weights.pytorch_weight_dir(cfg).name == f"{variant}_base"
+        assert base_weights.jax_checkpoint_path(cfg).endswith(f"/{variant}_base")

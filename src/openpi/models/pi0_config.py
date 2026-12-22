@@ -25,11 +25,13 @@ class Pi0Config(_model.BaseModelConfig):
     # Pi05 has two differences from Pi0:
     # - the state input is part of the discrete language tokens rather than a continuous input that is part of the suffix
     # - the action expert uses adaRMSNorm to inject the flow matching timestep
-    pi05: bool = False
+    pi05: bool = True
     # This config option is not used directly by the model, but it is read by the ModelTransformFactory.
-    discrete_state_input: bool = None  # type: ignore
+    discrete_state_input: bool = False
 
     def __post_init__(self):
+        if type(self.pi05) is not bool:
+            raise ValueError("pi05 must be boolean")
         if type(self.lora_rank) is not int or self.lora_rank <= 0:
             raise ValueError("lora_rank must be a positive integer")
         if self.is_lora is not None and type(self.is_lora) is not bool:
@@ -38,8 +40,8 @@ class Pi0Config(_model.BaseModelConfig):
             raise ValueError("lora_mode must be lora_only or openpi")
         if self.max_token_len is None:
             object.__setattr__(self, "max_token_len", 200 if self.pi05 else 48)
-        if self.discrete_state_input is None:
-            object.__setattr__(self, "discrete_state_input", self.pi05)
+        if type(self.discrete_state_input) is not bool:
+            raise ValueError("discrete_state_input must be boolean")
 
     @property
     @override

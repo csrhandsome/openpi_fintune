@@ -13,6 +13,7 @@ from openpi.rlt.learner import ChunkLearner
 from openpi.rlt.learner import LearnerConfig
 from openpi.rlt.replay import ReplayBuffer
 from openpi.rlt.replay import ReplayJournal
+from openpi.rlt.replay import replay_epoch_batches
 
 
 def train_from_config(config):
@@ -74,8 +75,13 @@ def train_from_config(config):
         for group in optimizer.param_groups:
             group["lr"] = lr
             group["weight_decay"] = settings.learner.weight_decay
-    for step in range(config.num_train_steps):
-        metrics = learner.update(replay.sample(settings.learner.batch_size))
+    batch_size = settings.learner.batch_size
+    if config.num_train_steps < 0:
+        batches = replay_epoch_batches(replay.records, batch_size, config.num_epochs, replay.rng)
+    else:
+        batches = (replay.sample(batch_size) for _ in range(config.num_train_steps))
+    for step, batch in enumerate(batches):
+        metrics = learner.update(batch)
         if step == 0 or (step + 1) % config.log_interval == 0:
             print(json.dumps({"step": learner.steps, **metrics}))
         if (step + 1) % config.save_interval == 0:

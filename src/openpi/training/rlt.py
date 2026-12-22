@@ -157,6 +157,11 @@ def train(config: train_config.TrainConfig, *, defaults: ReadoutDefaults | None 
     config = dataclasses.replace(config, data=data)
     if data.create(config.assets_dirs, config.model).norm_stats is None:
         raise ValueError(f"VLA normalization stats missing under {checkpoint / 'assets'}")
+    micro_batch, accumulation = train_config.gradient_accumulation(config, world_size)
+    loader = data_loader.create_data_loader(config, shuffle=True, batch_size=micro_batch * world_size)
+    epoch_mode = config.num_train_steps < 0
+    steps_per_epoch = loader.align_optimizer_batches(accumulation) if epoch_mode else 0
+    total_steps = train_config.training_steps(config, steps_per_epoch)
     if is_main and config.overwrite and not config.resume and output.exists():
         shutil.rmtree(output)
     if use_ddp:
@@ -183,6 +188,8 @@ def train(config: train_config.TrainConfig, *, defaults: ReadoutDefaults | None 
         parameter for module in (vla, readout) for parameter in module.parameters() if parameter.requires_grad
     ]
     schedule = dataclasses.replace(config.lr_schedule, peak_lr=config.rlt.learning_rate)
+    if epoch_mode:
+        schedule = dataclasses.replace(schedule, decay_steps=total_steps)
     optimizer = torch.optim.AdamW(
         parameters,
         lr=_lr(0, schedule),
@@ -223,16 +230,14 @@ def train(config: train_config.TrainConfig, *, defaults: ReadoutDefaults | None 
         readout.load_state_dict(saved["readout"], strict=True)
         optimizer.load_state_dict(saved["optimizer"])
         ema, start_step = saved["ema"], saved["step"]
-    if start_step > config.num_train_steps:
-        raise ValueError("num_train_steps is smaller than the resumed step")
+    if start_step > total_steps:
+        raise ValueError("Training step limit is smaller than the resumed step")
     training_model = _Stage1Model(vla, readout, defaults)
     if use_ddp:
         training_model = _wrap(training_model, device)
         # Initialize identical weights, then use independent augmentation/noise streams.
         torch.manual_seed(config.seed + dist.get_rank())
         np.random.seed(config.seed + dist.get_rank())
-    micro_batch, accumulation = train_config.gradient_accumulation(config, world_size)
-    loader = data_loader.create_data_loader(config, shuffle=True, batch_size=micro_batch * world_size)
     iterator = iter(loader)
     # TorchDataLoader owns a separately seeded generator. Replaying consumed
     # batches restores its position without consuming training noise/augmentation RNG.
@@ -320,7 +325,7 @@ def train(config: train_config.TrainConfig, *, defaults: ReadoutDefaults | None 
 
     tracking = init_tracking(config, output, resuming=config.resume) if is_main else None
     last_saved = None
-    for step in range(start_step, config.num_train_steps):
+    for step in range(start_step, total_steps):
         learning_rate = _lr(step, schedule)
         for group in optimizer.param_groups:
             group["lr"] = learning_rate
@@ -368,10 +373,10 @@ def train(config: train_config.TrainConfig, *, defaults: ReadoutDefaults | None 
             last_saved = step + 1
             if use_ddp:
                 dist.barrier()
-    if last_saved != config.num_train_steps:
-        if is_main and start_step == config.num_train_steps:
+    if last_saved != total_steps:
+        if is_main and start_step == total_steps:
             manifest.update(json.loads((_latest(output) / "manifest.json").read_text()))
-        save(config.num_train_steps)
+        save(total_steps)
     if use_ddp:
         dist.barrier()
     if tracking is not None:

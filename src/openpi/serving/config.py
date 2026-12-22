@@ -62,7 +62,7 @@ class RLTConfig:
 @dataclasses.dataclass(frozen=True)
 class InferenceConfig:
     mode: str = "vla"
-    train_config: str = "config/train/openpi.yaml"
+    train_config: str = "config/train/vla/openpi.yaml"
     checkpoint: str | None = None
     readout: str | None = None
     device: str = "auto"

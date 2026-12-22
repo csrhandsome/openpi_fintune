@@ -1,4 +1,4 @@
-"""PyTorch training settings loaded from repository-root config/train/*.yaml."""
+"""PyTorch training settings loaded from repository-root config/train/vla/*.yaml."""
 
 import argparse
 from collections.abc import Sequence
@@ -24,7 +24,7 @@ from openpi.training import data_config as _data
 from openpi.training import optimizer_pytorch as _optimizer
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
-TRAIN_CONFIG_DIR = REPO_ROOT / "config" / "train"
+TRAIN_CONFIG_DIR = REPO_ROOT / "config" / "train" / "vla"
 DEFAULT_TRAIN_CONFIG = "openpi"
 DEFAULT_RLT_CONFIG = "openpi_rlt"
 
@@ -60,6 +60,7 @@ _TRAIN_FIELD_ORDER = (
     "num_gpus",
     "num_workers",
     "num_train_steps",
+    "num_epochs",
     "log_interval",
     "save_interval",
     "overwrite",
@@ -145,6 +146,7 @@ class TrainConfig:
     num_gpus: int = 1
     num_workers: int = 2
     num_train_steps: int = 30_000
+    num_epochs: int | None = None
     log_interval: int = 100
     save_interval: int = 1000
     overwrite: bool = False
@@ -177,7 +179,6 @@ class TrainConfig:
                 raise ValueError(f"{key} must be a nonempty directory name")
         for key in (
             "batch_size",
-            "num_train_steps",
             "log_interval",
             "save_interval",
             "num_gpus",
@@ -185,6 +186,10 @@ class TrainConfig:
             "eval_num_steps",
         ):
             _positive_int(key, getattr(self, key))
+        if type(self.num_train_steps) is not int or self.num_train_steps == 0:
+            raise ValueError("num_train_steps must be a nonzero integer")
+        if self.num_epochs is not None or self.num_train_steps < 0:
+            _positive_int("num_epochs", self.num_epochs)
         if isinstance(self.val_ratio, bool) or not isinstance(self.val_ratio, int | float):
             raise ValueError("val_ratio must be a number")
         if not 0 <= float(self.val_ratio) < 1:
@@ -269,6 +274,8 @@ def _find_config(config_name: str | pathlib.Path) -> pathlib.Path:
         path = local_path(name)
     else:
         path = TRAIN_CONFIG_DIR / (name if path.suffix in (".yaml", ".yml") else f"{name}.yaml")
+    if path.parent == TRAIN_CONFIG_DIR.parent and not path.exists():
+        path = TRAIN_CONFIG_DIR / path.name
     if path.is_file():
         return path.resolve()
     if pathlib.Path(name).name == name and not pathlib.Path(name).suffix:
@@ -294,6 +301,13 @@ def require_world_size(config: TrainConfig) -> int:
             "Run scripts/train.py so it starts the configured number of processes."
         )
     return world
+
+
+def training_steps(config: TrainConfig, steps_per_epoch: int) -> int:
+    if config.num_train_steps > 0:
+        return config.num_train_steps
+    _positive_int("steps_per_epoch", steps_per_epoch)
+    return config.num_epochs * steps_per_epoch
 
 
 def gradient_accumulation(config: TrainConfig, world_size: int) -> tuple[int, int]:
@@ -358,6 +372,9 @@ def get_config(config_name: str | pathlib.Path = DEFAULT_TRAIN_CONFIG) -> TrainC
     if model_values.pop("type", "pi0") != "pi0":
         raise ValueError("model.type must be pi0; JAX/FAST training configurations are unsupported")
     values["model"] = _construct(pi0_config.Pi0Config, model_values, "model")
+    if isinstance(values.get("exp_name"), str):
+        variant = "pi05" if values["model"].pi05 else "pi0"
+        values["exp_name"] = values["exp_name"].replace("{variant}", variant)
     values["data"] = _load_data(values.pop("data", {}))
     for key, cls in (
         ("lr_schedule", _optimizer.CosineDecaySchedule),
@@ -421,7 +438,7 @@ def cli(args: Sequence[str] | None = None, *, default: str = DEFAULT_TRAIN_CONFI
         args = ["--config", args[0], *args[1:]]
     selected, overrides = parser.parse_known_args(args)
     if "--help" in overrides or "-h" in overrides:
-        print(f"Select a training YAML with --config PATH (default: config/train/{default}.yaml).")
+        print(f"Select a training YAML with --config PATH (default: config/train/vla/{default}.yaml).")
     config = tyro.cli(TrainConfig, default=get_config(selected.config), args=overrides)
     return resolve_paths(config)
 

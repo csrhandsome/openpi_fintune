@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from dataclasses import fields
 import hashlib
+from itertools import batched
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,13 @@ import numpy as np
 
 from openpi.rlt.episode import ReplaySpec
 from openpi.rlt.episode import RLTTransition
+
+
+def replay_epoch_batches(records, batch_size, num_epochs, rng):
+    """Shuffle the replay once per epoch and visit each transition once."""
+    for _ in range(num_epochs):
+        for batch in batched(rng.permutation(len(records)), batch_size):
+            yield [records[index] for index in batch]
 
 
 def atomic_pickle(path: Path, payload):

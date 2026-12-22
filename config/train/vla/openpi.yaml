@@ -2,11 +2,12 @@
 name: openpi
 mode: vla
 project_name: openpi
-exp_name: joint_7_6_audio_qwen_asr
+exp_name: "{variant}_ee_delta"
 
 model:
-  type: pi0
-  pi05: false
+  pi05: true  # true → π0.5，false → π0。基础权重和文本长度自动匹配。
+  type: pi0  # 共用模型族，版本由 pi05 选择
+  discrete_state_input: false  # π0.5 可设 true，将离散机械臂状态加入文本提示。π0 使用原生连续投影。
   paligemma_variant: gemma_2b
   action_expert_variant: gemma_300m
   is_lora: true            # false：全参微调；true：按 lora_mode 选择训练范围
@@ -14,14 +15,13 @@ model:
   lora_rank: 48
   action_dim: 32           # 模型内部 padding，必须 >= data.action_dim
   action_horizon: 50
-  max_token_len: 48
 
 data:
   type: franka
-  action_space: joint      # joint / ee / ee_delta（数据集均为绝对目标）
-  action_dim: 8            # 单臂关节动作：7 个关节角 + 1 维夹爪
-  motion_dim: null         # 每臂：EE 默认为 6，joint 默认为 7
-  gripper_dim: 1           # 每臂夹爪维度；joint 单臂默认总维度 7+1=8
+  action_space: ee_delta   # ee / ee_delta（数据集均为绝对目标）
+  action_dim: 7            # 单臂 EE 动作：6 维位姿 + 1 维夹爪
+  motion_dim: null         # 每臂：EE 默认为 6
+  gripper_dim: 1           # 每臂夹爪维度；EE 单臂默认总维度 6+1=7
   repo_id: openpi/franka_lerobot_7_6_audio_qwen_asr_v3_mp4
   prompt_from_task: true
   assets:
@@ -30,9 +30,9 @@ data:
 
 train:
   # 转换后的 RLinf 布局 model.safetensors。目录里没有这份文件时，从 jax_weight_path 转一次。
-  pytorch_weight_path: ./data/checkpoints/torch/pi0_base
-  # 官方 JAX checkpoint。也可设 OPENPI_JAX_WEIGHT_PATH。pi05: true 时改为 pi05_base。
-  jax_weight_path: gs://openpi-assets/checkpoints/pi0_base
+  pytorch_weight_path: null  # data/checkpoints/torch/{pi05_base,pi0_base}
+  # null 时按版本选择官方 JAX checkpoint，也可设 OPENPI_JAX_WEIGHT_PATH。
+  jax_weight_path: null
   requires_pytorch_weights: true
   pytorch_training_precision: bfloat16
   assets_base_dir: ./data/assets
@@ -47,9 +47,10 @@ train:
   micro_batch_size: null    # null：每卡一次处理 batch_size / num_gpus，不累积；整数：每卡前向 batch，单/多卡均可累积
   num_gpus: 1               # 启动 DDP；每卡保留完整 VLA，分配不同数据并同步梯度，不切分模型
   num_workers: 2
-  num_train_steps: 30000
+  num_train_steps: -1        # 负数时按 num_epochs 训练，正数时按优化器更新次数训练
+  num_epochs: 6
   log_interval: 100
-  save_interval: 5000        # 每 5000 步存一个（30000 步共 6 个）；末步必定保存
+  save_interval: 5000        # 每 5000 步保存，末步也保存
   overwrite: false
   resume: false
   tracking_backend: swanlab  # swanlab / wandb / none（关闭追踪）
@@ -67,4 +68,4 @@ optimizer:
   clip_gradient_norm: 1.0
 
 policy_metadata:
-  action_fps: 20.0
+  action_fps: 30.0

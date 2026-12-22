@@ -12,7 +12,7 @@ uv run scripts/server.py --config config/server/openpi_rlt.yaml
 
 RLT 启动前设置 VLA checkpoint 和 readout 路径。VLA checkpoint 必须包含
 `model.safetensors` 与归一化资产，readout 包含 `readout.safetensors` 与 `manifest.json`。
-原来的 `--config config/train/openpi_rlt.yaml` 仍可启动只输出 VLA 动作与 readout 特征的服务。
+原来的 `--config config/train/vla/openpi_rlt.yaml` 仍可启动只输出 VLA 动作与 readout 特征的服务。
 
 ## 运行模式和控制权
 
@@ -92,9 +92,9 @@ client.close()
 `observation.gripper_position` 组合；外部相机、腕相机和 prompt 沿用普通 VLA 协议。
 自定义状态可传 `observation.proprio`，须匹配 `proprio_dim`。
 每个 server 同时运行一个机器人 episode。`episode_id` 必须唯一，反馈的 `step_id`
-须对应尚未确认的动作。人工接管反馈使用 `source="HUMAN"`，随后结束回合，避免跨接管边界。
-此在线接口尚不支持原仓库同回合接管再恢复策略；实际遥操作切换由执行端负责，
-helper 不提供 `c` / `t` 按键。人工接管本身不代表任务失败，成败仍需显式标注。
+须对应尚未确认的动作。人工接管反馈支持整块传 `source="HUMAN"` 或逐控制步传 `source_chunk`（如 `["RL", ..., "HUMAN"]`）。
+只要执行满 `execution_horizon` 步，人工接管后可继续调用 `infer()` 交回策略恢复同回合控制（`BASE/RL → HUMAN → RL`）；实际遥操作切换由执行端负责，
+helper 不提供 `c` / `t` 按键。仅执行少于 `execution_horizon` 步的截断窗口必须 `end_episode`（或 `abort_episode`）。人工接管本身不代表任务失败，成败仍需显式标注。
 动作提案由机器人现有执行接口下发；执行端继续负责设备约束、急停和目标裁剪。
 
 底层仍是原 WebSocket，消息为 `{rlt_event: ..., episode_id: ..., ...}`：
@@ -104,7 +104,7 @@ helper 不提供 `c` / `t` 按键。人工接管本身不代表任务失败，�
 | status | 无 | buffer 数量、global_step、actor_version、published_step、ready_for_online、learner_error |
 | begin_episode | 唯一 episode_id，policy_mode=actor/base | accepted、phase |
 | infer | 首次提供 observation；关键阶段限制开启时提供 in_critical_phase | actions、ref_chunk、source、step_id、actor_version、execution_horizon |
-| observe | step_id、executed_actions[N,D]、next_observation，可选 source | 执行反馈确认；缓存下一状态特征 |
+| observe | step_id、executed_actions[N,D]、next_observation，可选 source 或 source_chunk | 执行反馈确认；缓存下一状态特征 |
 | end_episode | success=true/false | 回合提交确认 |
 | abort_episode | episode_id | 丢弃尚未标注的回合 |
 
@@ -130,13 +130,13 @@ replay/checkpoint 校验 force 维度，模型身份包含 VLA/readout、归一�
 
 ## 从 YAML 离线训练 actor–critic
 
-`config/train/openpi_rlt.yaml` 默认 `rlt.stage: sft`，在演示数据上联合训练 VLA 和 readout。
+`config/train/vla/openpi_rlt.yaml` 默认 `rlt.stage: sft`，在演示数据上联合训练 VLA 和 readout。
 force 对 sft 训练不起作用。设置 `rlt.stage: actor_critic` 后，改为从
 `rlt.replay.directory` 采样训练小网络，force 维度必须与 replay 一致，
 不加载或训练 VLA；总更新次数使用 `num_train_steps`，batch 使用 `rlt.learner.batch_size`。
 
 ```bash
-uv run scripts/train.py --config config/train/openpi_rlt.yaml --rlt.stage actor_critic
+uv run scripts/train.py --config config/train/vla/openpi_rlt.yaml --rlt.stage actor_critic
 ```
 
 `rlt.actor_checkpoint` 用于离线续训，或者使用 `--resume` 恢复

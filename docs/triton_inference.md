@@ -70,5 +70,5 @@ JAX_PLATFORMS=cpu .venv/bin/python scripts/benchmark_triton.py \
 
 两边起始 HEAD 均为 `b25b65d3d4f313e3bddec8d35d52d215400b3fce`。远端实现和测试后取回
 本地，比较本次修改文件的完整 Git patch（包含新增文件）以及 SHA-256。
-远端原有 `config/train/openpi.yaml` 的 `eval_enabled: true` 修改保留，本地原值不变；
+远端原有 `config/train/vla/openpi.yaml` 的 `eval_enabled: true` 修改保留，本地原值不变；
 这处训练配置不属于加速变更。
