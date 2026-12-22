@@ -96,4 +96,4 @@ NAS 共涉及下列 8 个来源。“已有下载”“转换完成”“已用�
 | 底层控制与上层采集分离，支持柔顺接触 | 碰撞／通信／反馈保护仍会终止控制；尚不能宣称轻微碰撞都不会失败，或真机长期 100 Hz 已稳定 |
 | JEPA 已完成触觉表征预训练 | 尚未完成真实力误差 benchmark，也尚未验证指定接触力的闭环调节效果 |
 
-依据：[JEPA 实现](src/force_encoder/model.py)、[训练配置](config/train/force_encoder_jepa.yaml)、[评测口径](spec/evaluation.md)、[ROS2 说明](../data_collect/docs/ros2.md)、[panda-py 后端](../data_collect/src/control/direct/franka_runner_stable.py)、[C++ 阻抗控制器](../data_collect/src/env/panda_cartesian_controller/src/cartesian_pose_impedance_controller.cpp)。远端数据核对位置为 `/mnt/nas/<数据源>/`；实验配置与数值日志位于 A6000 的 `checkpoints/force_encoder/<实验名>/`。
+依据：[JEPA 实现](src/force_encoder/model.py)、[训练配置](config/train/encoder/force_encoder_jepa.yaml)、[评测口径](spec/evaluation.md)、[ROS2 说明](../data_collect/docs/ros2.md)、[panda-py 后端](../data_collect/src/control/direct/franka_runner_stable.py)、[C++ 阻抗控制器](../data_collect/src/env/panda_cartesian_controller/src/cartesian_pose_impedance_controller.cpp)。远端数据核对位置为 `/mnt/nas/<数据源>/`；实验配置与数值日志位于 A6000 的 `checkpoints/force_encoder/<实验名>/`。

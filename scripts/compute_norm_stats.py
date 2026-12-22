@@ -62,7 +62,7 @@ def create_torch_dataloader(
 
 
 def main(
-    config: str = "config/train/openpi.yaml",
+    config: str = "config/train/vla/openpi.yaml",
     max_frames: int | None = None,
     *,
     batch_size: int | None = None,

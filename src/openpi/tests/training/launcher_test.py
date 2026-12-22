@@ -17,7 +17,7 @@ def test_automatic_two_process_launch(monkeypatch, name):
     settings = dataclasses.replace(train_config.get_config(name), batch_size=8, num_gpus=2)
     monkeypatch.delenv("WORLD_SIZE", raising=False)
     monkeypatch.delenv("LOCAL_RANK", raising=False)
-    arguments = [str(script), "--config", f"config/train/{name}.yaml", "--batch-size", "8"]
+    arguments = [str(script), "--config", f"config/train/vla/{name}.yaml", "--batch-size", "8"]
     monkeypatch.setattr(sys, "argv", arguments)
     captured = []
 

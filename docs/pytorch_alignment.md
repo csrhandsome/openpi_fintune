@@ -28,12 +28,12 @@ FP32 保留参数直接维持 FP32，不先经 BF16 再转回，避免完整 che
 ```bash
 uv run examples/convert_jax_model_to_pytorch.py \
   --checkpoint-dir /path/to/jax_checkpoint \
-  --config-name config/train/openpi.yaml \
+  --config-name config/train/vla/openpi.yaml \
   --output-path /path/to/new_torch_checkpoint \
   --precision bfloat16
 ```
 
-`config/train/openpi.yaml` 在 `pytorch_weight_path` 下没有 `model.safetensors` 时，用从 RLinf 复制的 `src/openpi/models_pytorch/jax_to_openpi.py` 把 `jax_weight_path` 转一次，写成 fp32，然后训练再按精度策略转 bf16。文件已经存在则不再转换。默认来源是 `gs://openpi-assets/checkpoints/pi0_base`；`model.pi05: true` 时改为 `pi05_base`。官方权重是 dense 主干，训练加载后再挂零更新 PEFT。
+`config/train/vla/openpi.yaml` 在 `pytorch_weight_path` 下没有 `model.safetensors` 时，用从 RLinf 复制的 `src/openpi/models_pytorch/jax_to_openpi.py` 把 `jax_weight_path` 转一次，写成 fp32，然后训练再按精度策略转 bf16。文件已经存在则不再转换。默认来源是 `gs://openpi-assets/checkpoints/pi05_base`，`model.pi05: false` 时改为 `pi0_base`。官方权重是 dense 主干，训练加载后再挂零更新 PEFT。
 
 上面的手动命令会按训练 YAML 做严格校验，并把原生 JAX LoRA 合并进 dense 权重。优化器状态不会迁移。转换会复制 normalization assets。已经由旧脚本导出的文件无法恢复被丢弃的主干，必须从原始 JAX checkpoint 重新转换。
 
@@ -65,7 +65,7 @@ RLT checkpoint 保存每个 rank 的 CPU、CUDA 和 NumPy RNG 状态，恢复时
 
 ## 第二阶段 YAML 配置
 
-`config/train/openpi_rlt.yaml` 和 `config/server/openpi_rlt.yaml` 提供相同的小网络设置：
+`config/train/vla/openpi_rlt.yaml` 和 `config/server/openpi_rlt.yaml` 提供相同的小网络设置：
 
 | 字段 | 默认值与用途 |
 | --- | --- |

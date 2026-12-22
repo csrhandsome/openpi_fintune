@@ -1,0 +1,204 @@
+# Active SoftSim FEM training. Run from the repository root on 5090.
+# The encoder is initialized from the pure-video EMA weights.
+# fem_encoder_grad_ratio caps the weighted FEM gradient at the final encoder LayerNorm.
+name: force_encoder
+project_name: openpi
+exp_name: softsim_video_jepa_fem_tubelet_attention_swanlab
+tracking_backend: swanlab
+swanlab_metrics_only: true
+seed: 42
+output_dir: checkpoints/force_encoder/softsim_video_jepa_fem_tubelet_attention_swanlab
+data:
+  require_verified: false
+  skip_incomplete_sources: false
+  timestamp_mode: frame_index
+  video_keys:
+  - observation.images.left_hand_left_rgb
+  - observation.images.left_hand_right_rgb
+  - observation.images.right_hand_left_rgb
+  - observation.images.right_hand_right_rgb
+  sources:
+  - name: adjust_bottle
+    root: data/soft_sim_fem/adjust_bottle
+    has_fem: true
+  - name: beat_block_hammer
+    root: data/soft_sim_fem/beat_block_hammer
+    has_fem: true
+  - name: blocks_ranking_rgb
+    root: data/soft_sim_fem/blocks_ranking_rgb
+    has_fem: true
+  - name: click_alarmclock
+    root: data/soft_sim_fem/click_alarmclock
+    has_fem: true
+  - name: click_bell
+    root: data/soft_sim_fem/click_bell
+    has_fem: true
+  - name: grab_roller
+    root: data/soft_sim_fem/grab_roller
+    has_fem: true
+  - name: handover_block
+    root: data/soft_sim_fem/handover_block
+    has_fem: true
+  - name: hanging_mug
+    root: data/soft_sim_fem/hanging_mug
+    has_fem: true
+  - name: lift_pot
+    root: data/soft_sim_fem/lift_pot
+    has_fem: true
+  - name: move_can_pot
+    root: data/soft_sim_fem/move_can_pot
+    has_fem: true
+  - name: move_pillbottle_pad
+    root: data/soft_sim_fem/move_pillbottle_pad
+    has_fem: true
+  - name: move_playingcard_away
+    root: data/soft_sim_fem/move_playingcard_away
+    has_fem: true
+  - name: move_stapler_pad
+    root: data/soft_sim_fem/move_stapler_pad
+    has_fem: true
+  - name: open_microwave
+    root: data/soft_sim_fem/open_microwave
+    has_fem: true
+  - name: pick_diverse_bottles
+    root: data/soft_sim_fem/pick_diverse_bottles
+    has_fem: true
+  - name: pick_dual_bottles
+    root: data/soft_sim_fem/pick_dual_bottles
+    has_fem: true
+  - name: place_a2b_left
+    root: data/soft_sim_fem/place_a2b_left
+    has_fem: true
+  - name: place_a2b_right
+    root: data/soft_sim_fem/place_a2b_right
+    has_fem: true
+  - name: place_bread_basket
+    root: data/soft_sim_fem/place_bread_basket
+    has_fem: true
+  - name: place_bread_skillet
+    root: data/soft_sim_fem/place_bread_skillet
+    has_fem: true
+  - name: place_burger_fries
+    root: data/soft_sim_fem/place_burger_fries
+    has_fem: true
+  - name: place_cans_plasticbox
+    root: data/soft_sim_fem/place_cans_plasticbox
+    has_fem: true
+  - name: place_container_plate
+    root: data/soft_sim_fem/place_container_plate
+    has_fem: true
+  - name: place_dual_shoes
+    root: data/soft_sim_fem/place_dual_shoes
+    has_fem: true
+  - name: place_empty_cup
+    root: data/soft_sim_fem/place_empty_cup
+    has_fem: true
+  - name: place_fan
+    root: data/soft_sim_fem/place_fan
+    has_fem: true
+  - name: place_mouse_pad
+    root: data/soft_sim_fem/place_mouse_pad
+    has_fem: true
+  - name: place_object_scale
+    root: data/soft_sim_fem/place_object_scale
+    has_fem: true
+  - name: place_object_stand
+    root: data/soft_sim_fem/place_object_stand
+    has_fem: true
+  - name: place_phone_stand
+    root: data/soft_sim_fem/place_phone_stand
+    has_fem: true
+  - name: place_shoe
+    root: data/soft_sim_fem/place_shoe
+    has_fem: true
+  - name: press_stapler
+    root: data/soft_sim_fem/press_stapler
+    has_fem: true
+  - name: put_object_cabinet
+    root: data/soft_sim_fem/put_object_cabinet
+    has_fem: true
+  - name: rotate_qrcode
+    root: data/soft_sim_fem/rotate_qrcode
+    has_fem: true
+  - name: scan_object
+    root: data/soft_sim_fem/scan_object
+    has_fem: true
+  - name: shake_bottle
+    root: data/soft_sim_fem/shake_bottle
+    has_fem: true
+  - name: shake_bottle_horizontally
+    root: data/soft_sim_fem/shake_bottle_horizontally
+    has_fem: true
+  - name: stack_blocks_three
+    root: data/soft_sim_fem/stack_blocks_three
+    has_fem: true
+  - name: stack_blocks_two
+    root: data/soft_sim_fem/stack_blocks_two
+    has_fem: true
+  - name: stack_bowls_two
+    root: data/soft_sim_fem/stack_bowls_two
+    has_fem: true
+  - name: stamp_seal
+    root: data/soft_sim_fem/stamp_seal
+    has_fem: true
+  - name: turn_switch
+    root: data/soft_sim_fem/turn_switch
+    has_fem: true
+  val_fraction: 0.05
+  test_fraction: 0.05
+  frame_stride: 5
+  clip_frame_step: 2
+  max_episodes_per_source: null
+  fem_stats_path: data/soft_sim_fem/train_norm_stats.json
+model:
+  input_mode: spatiotemporal
+  num_frames: 16
+  tubelet_size: 2
+  target_mode: ema
+  sigreg_weight: 0.09
+  sigreg_knots: 17
+  sigreg_num_proj: 1024
+  image_size: 224
+  patch_size: 16
+  embed_dim: 768
+  depth: 12
+  num_heads: 12
+  predictor_depth: 4
+  predictor_dim: 768
+  mlp_ratio: 4.0
+  num_local_targets: 2
+  num_global_targets: 2
+  local_scale:
+  - 0.05
+  - 0.1
+  global_scale:
+  - 0.15
+  - 0.2
+  max_target_overlap: 0.25
+  model_type: dual_fem_jepa
+  fem_pooling: attention
+  fem_supervision: all_tubelets
+  fem_weight: 1.0
+training:
+  device: cuda
+  precision: bf16
+  batch_size: 8
+  num_workers: 4
+  steps_per_epoch: null
+  max_steps: -1
+  num_epochs: 20
+  learning_rate: 0.0001
+  min_learning_rate: 1.0e-06
+  warmup_steps: 500
+  weight_decay: 0.04
+  final_weight_decay: 0.1
+  ema_start: 0.996
+  ema_end: 1.0
+  grad_clip: 1.0
+  log_every: 20
+  validate_every: 1000
+  val_batches: 20
+  save_every_epochs: 5
+  initialize_encoder_from: checkpoints/force_encoder/jepa_video16_tube2_ema_soft_sim_packed_5090_20epochs_20261204/epoch_0020.pt
+  fem_warmup_steps: 1000
+  fem_encoder_grad_ratio: 0.5

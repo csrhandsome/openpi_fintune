@@ -1,4 +1,4 @@
-"""PyTorch training settings loaded from repository-root config/train/*.yaml."""
+"""PyTorch training settings loaded from repository-root config/train/vla/*.yaml."""
 
 import argparse
 from collections.abc import Sequence
@@ -24,7 +24,7 @@ from openpi.training import data_config as _data
 from openpi.training import optimizer_pytorch as _optimizer
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
-TRAIN_CONFIG_DIR = REPO_ROOT / "config" / "train"
+TRAIN_CONFIG_DIR = REPO_ROOT / "config" / "train" / "vla"
 DEFAULT_TRAIN_CONFIG = "openpi"
 DEFAULT_RLT_CONFIG = "openpi_rlt"
 
@@ -274,6 +274,8 @@ def _find_config(config_name: str | pathlib.Path) -> pathlib.Path:
         path = local_path(name)
     else:
         path = TRAIN_CONFIG_DIR / (name if path.suffix in (".yaml", ".yml") else f"{name}.yaml")
+    if path.parent == TRAIN_CONFIG_DIR.parent and not path.exists():
+        path = TRAIN_CONFIG_DIR / path.name
     if path.is_file():
         return path.resolve()
     if pathlib.Path(name).name == name and not pathlib.Path(name).suffix:
@@ -370,6 +372,9 @@ def get_config(config_name: str | pathlib.Path = DEFAULT_TRAIN_CONFIG) -> TrainC
     if model_values.pop("type", "pi0") != "pi0":
         raise ValueError("model.type must be pi0; JAX/FAST training configurations are unsupported")
     values["model"] = _construct(pi0_config.Pi0Config, model_values, "model")
+    if isinstance(values.get("exp_name"), str):
+        variant = "pi05" if values["model"].pi05 else "pi0"
+        values["exp_name"] = values["exp_name"].replace("{variant}", variant)
     values["data"] = _load_data(values.pop("data", {}))
     for key, cls in (
         ("lr_schedule", _optimizer.CosineDecaySchedule),
@@ -433,7 +438,7 @@ def cli(args: Sequence[str] | None = None, *, default: str = DEFAULT_TRAIN_CONFI
         args = ["--config", args[0], *args[1:]]
     selected, overrides = parser.parse_known_args(args)
     if "--help" in overrides or "-h" in overrides:
-        print(f"Select a training YAML with --config PATH (default: config/train/{default}.yaml).")
+        print(f"Select a training YAML with --config PATH (default: config/train/vla/{default}.yaml).")
     config = tyro.cli(TrainConfig, default=get_config(selected.config), args=overrides)
     return resolve_paths(config)
 

@@ -14,7 +14,7 @@ from openpi.rlt.rewards import TerminalReward
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, required=True)
-    parser.add_argument("--config", default="config/train/openpi_rlt.yaml")
+    parser.add_argument("--config", default="config/train/vla/openpi_rlt.yaml")
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--readout", required=True)
     parser.add_argument("--output", type=Path, required=True)

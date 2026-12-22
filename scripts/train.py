@@ -1,4 +1,4 @@
-"""Train from a PyTorch YAML: python scripts/train.py --config config/train/openpi.yaml."""
+"""Train from a PyTorch YAML: python scripts/train.py --config config/train/vla/openpi.yaml."""
 
 import os
 import sys

@@ -10,8 +10,8 @@
 
 配置已经收敛为两份，均位于 `config/train/`：
 
-- [force_encoder_jepa.yaml](../config/train/force_encoder_jepa.yaml)：**默认已调整为 base**，batch 64、224×224、BF16，12 层 encoder、768 维、12 heads，4 层、768 维 predictor。
-- [force_encoder_benchmark.yaml](../config/train/force_encoder_benchmark.yaml)：冻结 encoder 的下游评测。
+- [force_encoder_jepa.yaml](../config/train/encoder/force_encoder_jepa.yaml)：**默认已调整为 base**，batch 64、224×224、BF16，12 层 encoder、768 维、12 heads，4 层、768 维 predictor。
+- [force_encoder_benchmark.yaml](../config/train/benchmark/force_encoder_benchmark.yaml)：冻结 encoder 的下游评测。
 
 临时 memory 扫描 YAML 及 small/base/large/giant48 的重复配置副本已从本地与远端清理，不长期维护多个规模 YAML。正式改变规模时修改同一份预训练配置的 `model` 字段。
 

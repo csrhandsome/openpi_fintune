@@ -62,7 +62,7 @@ cd /home/mirnagroup/code/openpi_fintune
 PYTHONPATH=src .venv/bin/python -m force_encoder.setup_data --nas-root /mnt/nas
 ```
 
-这只创建 `data/force -> /mnt/nas`，不会替换已有文件或改动 NAS 数据。配置统一位于根目录 `config/train`：[预训练](../../config/train/force_encoder_jepa.yaml)、[下游测评](../../config/train/force_encoder_benchmark.yaml)。数据路径相对于项目根目录解析：
+这只创建 `data/force -> /mnt/nas`，不会替换已有文件或改动 NAS 数据。配置统一位于根目录 `config/train`：[预训练](../../config/train/encoder/force_encoder_jepa.yaml)、[下游测评](../../config/train/benchmark/force_encoder_benchmark.yaml)。数据路径相对于项目根目录解析：
 
 ```text
 data/force/tactile-video-pretrain-nc/lerobot_v3
@@ -98,7 +98,7 @@ PYTHONPATH=src .venv/bin/python -m force_encoder.train --inspect
 PYTHONPATH=src .venv/bin/python -m force_encoder.train
 ```
 
-默认 batch size 64，BF16，100,000 optimizer steps，每 1,000 步验证并保存。每个 epoch 为 1,000 次均衡采样的 batch，并非遍历整个数据集。输出位于 `checkpoints/force_encoder/jepa/`，包括 `config.yaml`、split/数据规模信息、`metrics.jsonl`、`latest.pt` 和 `best.pt`。日志中的 feature 标准差用于观察表征是否退化，短程 loss 下降并不能证明预训练表征有效。
+正式 encoder 配置默认训练 20 个完整 epoch，每 5 个 epoch 保存一次，生成 epoch_0005.pt、epoch_0010.pt、epoch_0015.pt 和 epoch_0020.pt。latest.pt 硬链接到最近的快照，验证 loss 仅用于记录。手动指定短程训练时也会保存最后一步。日志中的 feature 标准差用于观察表征是否退化，短程 loss 下降并不能证明预训练表征有效。
 
 不传 `--resume` 时 encoder 随机初始化，teacher 复制 encoder；不会加载原项目或 ImageNet 的预训练权重。启动日志明确打印 `initialization=random` 或 `resume`。默认已从初始 tiny 调整为 base，旧 tiny checkpoint 不能用于 base 的恢复训练，但仍可独立加载推理。
 
@@ -114,7 +114,7 @@ PYTHONPATH=src .venv/bin/python -m force_encoder.train \
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m force_encoder.train \
-  --resume checkpoints/force_encoder/jepa/latest.pt
+  --resume checkpoints/force_encoder/jepa_video16_tube2_ema_5sources/latest.pt
 ```
 
 当前入口支持单 GPU；没有启动多卡 DDP。数据解码采用 worker 本地有界缓存，避免为数百万帧创建 Python 索引列表。
@@ -156,7 +156,7 @@ PYTHONPATH=src .venv/bin/python -m force_encoder.train \
 PYTHONPATH=src .venv/bin/python -m force_encoder.benchmark
 ```
 
-默认使用正式预训练 `checkpoints/force_encoder/jepa/best.pt`，训练 3 个 seed 的 linear head，输出到 `outputs/force_encoder/gripper_probe/`。如需更换任务，修改 `config/train/force_encoder_benchmark.yaml` 的 `task`：
+默认使用正式预训练 `checkpoints/force_encoder/jepa_video16_tube2_ema_5sources/latest.pt`，训练 3 个 seed 的 linear head，输出到 `outputs/force_encoder/gripper_probe/`。如需更换任务，修改 `config/train/benchmark/force_encoder_benchmark.yaml` 的 `task`：
 
 - 位移回归：`type: regression`、`target_key: observation.ee_position`、`label_names: [x, y, z]`，使用来源确认的单位。直接对 `ee_pose` 的角度算普通误差不等价于 SE(3) 位姿指标。
 - 任务类别分类：`type: classification`、`target_key: task_index`，删除默认回归 `label_names/units`，从训练集建立类别表；`task_index` 是数据集内任务 ID，不等于自动获得物体或动作类别。不同数据集的本地 task ID 不能直接混合。
@@ -194,7 +194,7 @@ PYTHONPATH=src .venv/bin/python -m force_encoder.evaluation.report \
 ```python
 from force_encoder.model import load_encoder
 
-encoder = load_encoder("checkpoints/force_encoder/jepa/best.pt", device="cuda")
+encoder = load_encoder("checkpoints/force_encoder/jepa_video16_tube2_ema_5sources/latest.pt", device="cuda")
 embedding = encoder(images)                    # 默认 base: [B, 768]
 tokens = encoder.forward_features(images)      # 默认 base: [B, 196, 768]
 ```
@@ -203,7 +203,7 @@ tokens = encoder.forward_features(images)      # 默认 base: [B, 196, 768]
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m force_encoder.infer \
-  --checkpoint checkpoints/force_encoder/jepa/best.pt \
+  --checkpoint checkpoints/force_encoder/jepa_video16_tube2_ema_5sources/latest.pt \
   --images /path/to/tactile.png --output /tmp/tactile_embedding.npy
 ```
 
@@ -216,8 +216,8 @@ PYTHONPATH=src .venv/bin/python -m force_encoder.infer \
 ```bash
 rsync -av --exclude __pycache__ --exclude .pytest_cache \
   src/force_encoder/ mirnagroup:/home/mirnagroup/code/openpi_fintune/src/force_encoder/
-rsync -av config/train/force_encoder_*.yaml \
-  mirnagroup:/home/mirnagroup/code/openpi_fintune/config/train/
+rsync -av config/train/encoder/force_encoder_*.yaml \
+  mirnagroup:/home/mirnagroup/code/openpi_fintune/config/train/encoder/
 PYTHONPATH=src .venv/bin/python -m pytest src/force_encoder/tests -q
 ```
 

@@ -222,7 +222,7 @@ def main():
     print("✗ 部分测试失败，请根据上述错误信息排查问题。")
     print("\n常见问题排查:")
     if not results["network"]:
-        print("  1. 检查服务器是否启动: uv run scripts/server.py --config config/train/openpi.yaml")
+        print("  1. 检查服务器是否启动: uv run scripts/server.py --config config/train/vla/openpi.yaml")
         print(f"  2. 检查服务器 IP 地址是否正确: {SERVER_HOST}")
         print(f"  3. 检查防火墙设置: sudo ufw allow {SERVER_PORT}")
     if not results["policy_server"]:

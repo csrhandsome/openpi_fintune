@@ -1,0 +1,24 @@
+# PYTHONPATH=src:src/openpi-client .venv/bin/python -m openpi.training.dh5_jepa_expert --config config/train/vla/dh5_jepa_expert.yaml
+name: dh5_jepa_expert
+project_name: openpi
+exp_name: dh5_episode0_jepa_full_expert
+tracking_backend: swanlab
+model:
+  pi05: true  # true → π0.5，false → π0。基础权重和文本长度自动匹配。
+  discrete_state_input: false  # π0.5 可设 true，将离散机械臂状态加入文本提示。π0 使用原生连续投影。
+  paligemma_variant: gemma_2b
+  action_expert_variant: gemma_300m
+  is_lora: false
+  action_dim: 32
+  action_horizon: 50
+data:
+  root: ../data_collect/data/dataset/collection/franka_lerobot_dh5_20261219
+  encoder: checkpoints/force_encoder/jepa_video16_tube2_ema_soft_sim_packed_5090_20epochs_20261204/epoch_0020.pt
+train:
+  add_pi05_state_projection: true  # 额外训练 7→1024 连续状态投影，随机初始化。false 关闭该投影，快路仍接收状态。π0 始终使用预训练投影。
+  weights: null  # 自动选择基础权重，可显式指定匹配版本的 safetensors 文件
+  output: outputs/dh5_jepa_expert
+  batch_size: 12
+  steps: 10
+  lr: 0.000025
+  seed: 42

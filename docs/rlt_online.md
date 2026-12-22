@@ -12,7 +12,7 @@ uv run scripts/server.py --config config/server/openpi_rlt.yaml
 
 RLT 启动前设置 VLA checkpoint 和 readout 路径。VLA checkpoint 必须包含
 `model.safetensors` 与归一化资产，readout 包含 `readout.safetensors` 与 `manifest.json`。
-原来的 `--config config/train/openpi_rlt.yaml` 仍可启动只输出 VLA 动作与 readout 特征的服务。
+原来的 `--config config/train/vla/openpi_rlt.yaml` 仍可启动只输出 VLA 动作与 readout 特征的服务。
 
 ## 运行模式和控制权
 
@@ -130,13 +130,13 @@ replay/checkpoint 校验 force 维度，模型身份包含 VLA/readout、归一�
 
 ## 从 YAML 离线训练 actor–critic
 
-`config/train/openpi_rlt.yaml` 默认 `rlt.stage: sft`，在演示数据上联合训练 VLA 和 readout。
+`config/train/vla/openpi_rlt.yaml` 默认 `rlt.stage: sft`，在演示数据上联合训练 VLA 和 readout。
 force 对 sft 训练不起作用。设置 `rlt.stage: actor_critic` 后，改为从
 `rlt.replay.directory` 采样训练小网络，force 维度必须与 replay 一致，
 不加载或训练 VLA；总更新次数使用 `num_train_steps`，batch 使用 `rlt.learner.batch_size`。
 
 ```bash
-uv run scripts/train.py --config config/train/openpi_rlt.yaml --rlt.stage actor_critic
+uv run scripts/train.py --config config/train/vla/openpi_rlt.yaml --rlt.stage actor_critic
 ```
 
 `rlt.actor_checkpoint` 用于离线续训，或者使用 `--resume` 恢复

@@ -1,7 +1,7 @@
 # Dual-camera Physics-Aware Force Encoder: V-JEPA (EMA) + Current FEM Supervision.
 # Run from project root after computing FEM normalization stats:
-#   .venv/bin/python scripts/compute_norm_stats_fem.py --config config/train/force_encoder_physics_jepa.yaml
-#   PYTHONPATH=src .venv/bin/python -m force_encoder.train --config config/train/force_encoder_physics_jepa.yaml
+#   .venv/bin/python scripts/compute_norm_stats_fem.py --config config/train/encoder/force_encoder_physics_jepa.yaml
+#   PYTHONPATH=src .venv/bin/python -m force_encoder.train --config config/train/encoder/force_encoder_physics_jepa.yaml
 name: force_encoder
 project_name: openpi
 exp_name: physics_jepa_dual_ema
@@ -75,9 +75,9 @@ training:
   precision: bf16
   batch_size: 8
   num_workers: 4
-  steps_per_epoch: 1000
-  max_steps: 100000  # Set a negative value to use num_epochs.
-  num_epochs: 20     # Set steps_per_epoch to null for full passes over the training clips.
+  steps_per_epoch: null
+  max_steps: -1
+  num_epochs: 20
   learning_rate: 0.0003
   min_learning_rate: 0.000001
   warmup_steps: 2000
@@ -89,5 +89,4 @@ training:
   log_every: 20
   validate_every: 1000
   val_batches: 20
-  save_every_step: 1000  # Set a negative value to use save_every_epochs.
   save_every_epochs: 5

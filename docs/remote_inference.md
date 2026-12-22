@@ -14,7 +14,7 @@ return absolute EE/gripper actions. See [Panda setup](franka_ros_30hz.md).
 ```bash
 uv run scripts/server.py --config config/server/openpi.yaml --port 8001
 uv run scripts/server.py --config config/server/openpi.yaml --checkpoint /path/to/checkpoint
-uv run scripts/server.py --config config/train/openpi_rlt.yaml --port 8001
+uv run scripts/server.py --config config/train/vla/openpi_rlt.yaml --port 8001
 ```
 
 The RLT YAML supplies `rlt.vla_checkpoint` and the readout directory. This mode

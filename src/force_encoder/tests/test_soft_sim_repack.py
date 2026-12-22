@@ -46,7 +46,7 @@ def test_packed_soft_sim_matches_original_recording(task):
     assert original_info["codebase_version"] == packed_info["codebase_version"] == "v3.0"
     assert original_info["features"] == packed_info["features"]
     assert original_info["fps"] == packed_info["fps"]
-    config = read_config(PROJECT_ROOT / "config/train/force_encoder_soft_sim.yaml")
+    config = read_config(PROJECT_ROOT / "config/train/encoder/force_encoder_soft_sim.yaml")
     source = next(source for source in config["data"]["sources"] if source["name"] == task)
     config["data"]["sources"] = [dict(source, root=packed)]
     keys = config["data"]["video_keys"]

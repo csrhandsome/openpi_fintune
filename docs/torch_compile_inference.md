@@ -103,5 +103,5 @@ PyTorch 2.7.1+cu128、Triton 3.3.1。真实 checkpoint：
 两边起始 HEAD 均为 `50cf3a8c0470c4c82bab3abffd064f326ed39a15`。
 实现和最终测试均先在远端完成，再取回本地代码、测试、文档与原始数据。
 比较本次所有文件的 SHA-256，以及相对同一 HEAD 的完整 Git patch（包含新增文件）。
-远端原有 `config/train/openpi.yaml` 中 `eval_enabled: true` 的修改保留，不同步至本地。
+远端原有 `config/train/vla/openpi.yaml` 中 `eval_enabled: true` 的修改保留，不同步至本地。
 不创建 Git commit，也不修改依赖版本。

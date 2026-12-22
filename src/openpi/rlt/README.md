@@ -47,7 +47,7 @@ Python API `import_dataset` 为兼容旧调用，需显式传 `critical_phase_on
 ```bash
 uv run python -m openpi.rlt.build_replay \
   --dataset /path/to/data_collect/data/dataset/my_dataset \
-  --config config/train/openpi_rlt.yaml \
+  --config config/train/vla/openpi_rlt.yaml \
   --checkpoint /path/to/vla_checkpoint \
   --readout /path/to/readout \
   --output /path/to/replay \
@@ -70,7 +70,7 @@ CLI 使用现有普通 VLA/readout 服务加载逻辑；固定模型权重和预
 
 ```bash
 uv run python -m openpi.rlt.build_replay \
-  --dataset /path/to/dataset --config config/train/openpi_rlt.yaml \
+  --dataset /path/to/dataset --config config/train/vla/openpi_rlt.yaml \
   --checkpoint /path/to/vla_checkpoint --readout /path/to/readout \
   --output /path/to/measured_replay --action-source measured
 ```

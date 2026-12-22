@@ -453,6 +453,8 @@ class DualCameraForceJEPA(nn.Module):
         fem_weight: float = 1.0,
         jepa_loss_type: str = "mse",
         fem_loss_type: str = "smooth_l1",
+        fem_pooling: str = "mean",
+        fem_supervision: str = "all_tubelets",
     ) -> None:
         super().__init__()
         if target_mode not in {"ema", "sigreg"}:
@@ -475,7 +477,15 @@ class DualCameraForceJEPA(nn.Module):
         self.jepa_weight = jepa_weight
         self.fem_weight = fem_weight
         self.jepa_loss_type = jepa_loss_type
+        if fem_pooling not in {"mean", "attention"}:
+            raise ValueError("fem_pooling must be mean or attention")
+        if fem_supervision not in {"last_tubelet", "all_tubelets"}:
+            raise ValueError("fem_supervision must be last_tubelet or all_tubelets")
         self.fem_loss_type = fem_loss_type
+        self.fem_supervision = fem_supervision
+        self.fem_attention = nn.Linear(embed_dim, 1, bias=False) if fem_pooling == "attention" else None
+        if self.fem_attention is not None:
+            nn.init.zeros_(self.fem_attention.weight)
 
         self.target_encoder = (
             copy.deepcopy(self.context_encoder).requires_grad_(requires_grad=False).eval()
@@ -536,7 +546,16 @@ class DualCameraForceJEPA(nn.Module):
             "fem_weight": fem_weight,
             "jepa_loss_type": jepa_loss_type,
             "fem_loss_type": fem_loss_type,
+            **({"fem_pooling": fem_pooling} if fem_pooling != "mean" else {}),
+            **({"fem_supervision": fem_supervision} if fem_supervision != "all_tubelets" else {}),
         }
+
+    def pool_fem_tokens(self, tokens: torch.Tensor) -> torch.Tensor:
+        tokens = tokens.unflatten(1, (self.context_encoder.temporal_size, -1))
+        if self.fem_attention is None:
+            return tokens.mean(dim=2)
+        weights = self.fem_attention(tokens).float().softmax(dim=2).to(tokens.dtype)
+        return (weights * tokens).sum(dim=2)
 
     def set_fem_stats(self, mean: torch.Tensor | list[float], std: torch.Tensor | list[float]) -> None:
         mean_t = torch.as_tensor(mean, dtype=torch.float32, device=self.fem_mean.device)
@@ -626,12 +645,14 @@ class DualCameraForceJEPA(nn.Module):
             valid = has_fem.bool()
             fem_valid_fraction = valid.float().mean().detach()
             if valid.any():
-                z_left = self.context_encoder.forward_features(left[valid]).unflatten(1, (time_steps, -1)).mean(dim=2)
-                z_right = self.context_encoder.forward_features(right[valid]).unflatten(1, (time_steps, -1)).mean(dim=2)
+                z_left = self.pool_fem_tokens(self.context_encoder.forward_features(left[valid]))
+                z_right = self.pool_fem_tokens(self.context_encoder.forward_features(right[valid]))
                 pred_fem_left = self.fem_head(torch.cat((z_left, z_right), dim=-1))
                 pred_fem_right = self.fem_head(torch.cat((z_right, z_left), dim=-1))
                 pred_fem = torch.stack((pred_fem_left, pred_fem_right), dim=2).float()
                 target_fem = (fem_label[valid].float() - self.fem_mean) / self.fem_std.clamp_min(1e-6)
+                if self.fem_supervision == "last_tubelet":
+                    pred_fem, target_fem = pred_fem[:, -1:], target_fem[:, -1:]
                 if self.fem_loss_type == "mse":
                     fem_loss = functional.mse_loss(pred_fem, target_fem)
                 else:

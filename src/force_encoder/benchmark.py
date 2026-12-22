@@ -31,7 +31,7 @@ from force_encoder.model import ImageEncoder
 from force_encoder.model import load_encoder
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = PROJECT_ROOT / "config/train/force_encoder_benchmark.yaml"
+DEFAULT_CONFIG = PROJECT_ROOT / "config/train/benchmark/force_encoder_benchmark.yaml"
 
 
 def _digest(value: Any) -> str:

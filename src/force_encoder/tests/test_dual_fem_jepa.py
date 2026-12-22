@@ -286,7 +286,7 @@ def test_dual_fem_train_run_and_resume(tmp_path, monkeypatch):
             "log_every": 1,
             "validate_every": 2,
             "val_batches": 1,
-            "save_every": 2,
+            "save_every_epochs": 5,
         },
     }
     train.run(copy.deepcopy(cfg))

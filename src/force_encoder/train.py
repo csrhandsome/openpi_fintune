@@ -20,10 +20,11 @@ from force_encoder.data import LeRobotTactileDataset
 from force_encoder.data import PairedTactileFemDataset
 from force_encoder.model import DualCameraForceJEPA
 from force_encoder.model import ImageJEPA
+from force_encoder.model import load_encoder
 from openpi.training.tracking import init_tracking
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = PROJECT_ROOT / "config/train/force_encoder_jepa.yaml"
+DEFAULT_CONFIG = PROJECT_ROOT / "config/train/encoder/force_encoder_jepa.yaml"
 
 
 def read_config(path: str | Path) -> dict:
@@ -135,6 +136,38 @@ def check_tracking(config: dict) -> None:
         raise ValueError("project_name must be a nonempty name")
 
 
+def init_swanlab_metrics(config: dict, directory: Path, *, resuming: bool):
+    import swanlab
+
+    id_path = directory / "swanlab_id.txt"
+    resume_options = {"id": id_path.read_text().strip(), "resume": "must"} if resuming else {}
+    settings = swanlab.Settings(
+        interactive=False,
+        probe=swanlab.Settings.Probe(
+            hardware=False,
+            runtime=False,
+            requirements=False,
+            conda=False,
+            git=False,
+            swanlab=False,
+            monitor=False,
+        ),
+        terminal=swanlab.Settings.Terminal(proxy_type="none"),
+    )
+    run = swanlab.init(
+        project=config["project_name"],
+        name=config["exp_name"],
+        log_dir=str(directory / "swanlab"),
+        public=False,
+        mode="online",
+        on_online_error="raise",
+        settings=settings,
+        **resume_options,
+    )
+    id_path.write_text(run.id + "\n")
+    return swanlab
+
+
 def log_record(record: dict, log, pbar, tracker) -> None:
     line = json.dumps(record)
     pbar.write(line)
@@ -170,7 +203,7 @@ def schedule(step: int, cfg: dict) -> tuple[float, float, float]:
     return lr, weight_decay, momentum
 
 
-def save_checkpoint(path: Path, model: ImageJEPA, optimizer, step: int, config: dict, best_loss: float) -> None:
+def save_checkpoint(path: Path, model: ImageJEPA, optimizer, step: int, config: dict) -> None:
     temporary = path.with_suffix(".tmp")
     torch.save(
         {
@@ -179,7 +212,6 @@ def save_checkpoint(path: Path, model: ImageJEPA, optimizer, step: int, config: 
             "optimizer": optimizer.state_dict(),
             "step": step,
             "config": config,
-            "best_loss": best_loss,
             "torch_rng": torch.get_rng_state(),
             "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
             "python_rng": random.getstate(),
@@ -217,6 +249,26 @@ def validate(model: ImageJEPA | DualCameraForceJEPA, loader: DataLoader, device:
     return {f"val/{key}": value / samples for key, value in totals.items()}
 
 
+def fem_training_loss(model, metrics, step, warmup, ratio):
+    weight = model.fem_weight * (min((step + 1) / warmup, 1.0) if warmup else 1.0)
+    fem = metrics["fem_loss"]
+    if not fem.requires_grad:
+        return
+    prediction = model.jepa_weight * metrics["prediction_loss"]
+    effective = fem.new_tensor(weight)
+    if ratio is not None:
+        reference = tuple(model.context_encoder.blocks.norm.parameters())
+        primary = torch.autograd.grad(prediction, reference, retain_graph=True)
+        auxiliary = torch.autograd.grad(fem, reference, retain_graph=True)
+        primary_norm, auxiliary_norm = (
+            torch.linalg.vector_norm(torch.cat([g.float().flatten() for g in grads])) for grads in (primary, auxiliary)
+        )
+        effective = torch.minimum(effective, ratio * primary_norm / auxiliary_norm.clamp_min(1e-12))
+        metrics["fem_encoder_grad_ratio"] = effective * auxiliary_norm / primary_norm.clamp_min(1e-12)
+    metrics["fem_effective_weight"] = effective
+    metrics["loss"] = metrics["loss"] + (effective - model.fem_weight) * fem
+
+
 def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> None:
     torch.manual_seed(config["seed"])
     random.seed(config["seed"])
@@ -246,6 +298,15 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
             print(json.dumps(info), flush=True)
         return
     cfg = config["training"]
+    initialization = cfg.get("initialize_encoder_from")
+    fem_warmup = cfg.get("fem_warmup_steps", 0)
+    fem_ratio = cfg.get("fem_encoder_grad_ratio")
+    if type(fem_warmup) is not int or fem_warmup < 0:
+        raise ValueError("fem_warmup_steps must be a nonnegative integer")
+    if fem_ratio is not None and (not math.isfinite(fem_ratio) or fem_ratio <= 0):
+        raise ValueError("fem_encoder_grad_ratio must be positive")
+    if (fem_warmup or fem_ratio is not None) and config["model"].get("model_type") != "dual_fem_jepa":
+        raise ValueError("FEM gradient settings require dual_fem_jepa")
     max_steps = cfg["max_steps"]
     num_epochs = cfg.get("num_epochs")
     configured_epoch_steps = cfg["steps_per_epoch"]
@@ -261,16 +322,10 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
     steps_per_epoch = math.ceil(len(train_data) / cfg["batch_size"]) if full_pass else configured_epoch_steps
     total_steps = num_epochs * steps_per_epoch if max_steps < 0 else max_steps
     schedule_cfg = {**cfg, "max_steps": total_steps}
-    save_every_step = cfg.get("save_every_step", cfg.get("save_every", -1))
-    if type(save_every_step) is not int or save_every_step == 0:
-        raise ValueError("save_every_step must be a nonzero integer")
-    save_by_epoch = save_every_step < 0
-    save_interval = save_every_step
-    if save_by_epoch:
-        save_every_epochs = cfg.get("save_every_epochs")
-        if type(save_every_epochs) is not int or save_every_epochs <= 0:
-            raise ValueError("save_every_epochs must be a positive integer when save_every_step is negative")
-        save_interval = save_every_epochs * steps_per_epoch
+    save_every_epochs = cfg.get("save_every_epochs", 5)
+    if type(save_every_epochs) is not int or save_every_epochs <= 0:
+        raise ValueError("save_every_epochs must be a positive integer")
+    save_interval = save_every_epochs * steps_per_epoch
     if min(cfg[key] for key in ("validate_every", "val_batches", "log_every")) <= 0:
         raise ValueError("Validation, checkpoint and log intervals must be positive")
     check_tracking(config)
@@ -331,7 +386,13 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
     # Balance validation too, so a large dataset cannot dominate the reported metric.
     val_sampler = BalancedSourceSampler(val_data, num_samples=cfg["val_batches"] * cfg["batch_size"], seed=12345)
     val_loader = DataLoader(val_data, sampler=val_sampler, **loader_kwargs)
-    model = make_model(config).to(device)
+    model = make_model(config)
+    if initialization and not resume:
+        encoder = load_encoder(initialization)
+        model.context_encoder.load_state_dict(encoder.state_dict(), strict=True)
+        if model.target_encoder is not None:
+            model.target_encoder.load_state_dict(encoder.state_dict(), strict=True)
+    model.to(device)
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
@@ -340,7 +401,7 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
     optimizer = torch.optim.AdamW(
         [{"params": decay}, {"params": no_decay, "weight_decay": 0.0}], lr=cfg["learning_rate"]
     )
-    start_step, best_loss = 0, math.inf
+    start_step = 0
     if resume:
         checkpoint = torch.load(resume, map_location="cpu", weights_only=True)
         previous_model = {
@@ -359,7 +420,7 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
             raise ValueError("Resume data paths, sampling and split seed must match checkpoint")
         model.load_state_dict(checkpoint["model"])
         optimizer.load_state_dict(checkpoint["optimizer"])
-        start_step, best_loss = checkpoint["step"], checkpoint["best_loss"]
+        start_step = checkpoint["step"]
         if start_step > total_steps:
             raise ValueError("Training step limit is smaller than the resumed step")
         previous_training = checkpoint["config"]["training"]
@@ -382,7 +443,8 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
                 "start_step": start_step,
                 "total_steps": total_steps,
                 "steps_per_epoch": steps_per_epoch,
-                "initialization": "resume" if resume else "random",
+                "initialization": "resume" if resume else ("pretrained_encoder" if initialization else "random"),
+                "initialize_encoder_from": initialization,
                 "resume_checkpoint": resume,
                 "input_mode": model.context_encoder.input_mode,
                 "target_mode": model.target_mode,
@@ -396,7 +458,10 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
     step = start_step
     model.train()
     started = time.monotonic()
-    tracker = init_tracking(config, output, resuming=resume is not None)
+    tracking_init = init_tracking
+    if config.get("tracking_backend") == "swanlab" and config.get("swanlab_metrics_only", False):
+        tracking_init = init_swanlab_metrics
+    tracker = tracking_init(config, output, resuming=resume is not None)
     try:
         with (
             tqdm.tqdm(total=total_steps, initial=start_step, desc="Training") as pbar,
@@ -420,6 +485,8 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
                     optimizer.zero_grad(set_to_none=True)
                     with amp_context(device, cfg["precision"]):
                         metrics, batch_size = _forward_batch(model, batch, device)
+                    if fem_warmup or fem_ratio is not None:
+                        fem_training_loss(model, metrics, step, fem_warmup, fem_ratio)
                     if not torch.isfinite(metrics["loss"]):
                         raise FloatingPointError(f"Nonfinite JEPA loss at step {step}")
                     metrics["loss"].backward()
@@ -444,26 +511,14 @@ def run(config: dict, *, resume: str | None = None, inspect: bool = False) -> No
                         }
                         log_record(record, log, pbar, tracker)
                     save_due = step % save_interval == 0 or final
-                    epoch_save_due = save_by_epoch and save_due
-                    improved = False
-                    if step % cfg["validate_every"] == 0 or final or epoch_save_due:
+                    if step % cfg["validate_every"] == 0 or final:
                         record = {"step": step, **validate(model, val_loader, device, cfg), **memory_stats(device)}
                         log_record(record, log, pbar, tracker)
-                        improved = record["val/loss"] < best_loss and (not save_by_epoch or epoch_save_due)
-                        if improved:
-                            best_loss = record["val/loss"]
-                            if not save_by_epoch:
-                                save_checkpoint(output / "best.pt", model, optimizer, step, config, best_loss)
                     if save_due:
                         latest = output / "latest.pt"
-                        save_checkpoint(latest, model, optimizer, step, config, best_loss)
-                        if epoch_save_due:
-                            snapshot = (
-                                f"epoch_{epoch + 1:04d}.pt" if step % steps_per_epoch == 0 else f"step_{step:09d}.pt"
-                            )
-                            link_checkpoint(latest, output / snapshot)
-                            if improved:
-                                link_checkpoint(latest, output / "best.pt")
+                        save_checkpoint(latest, model, optimizer, step, config)
+                        snapshot = f"epoch_{epoch + 1:04d}.pt" if step % steps_per_epoch == 0 else f"step_{step:09d}.pt"
+                        link_checkpoint(latest, output / snapshot)
                     pbar.update(1)
                     pbar.set_postfix({"loss": f"{loss:.4f}", "lr": f"{lr:.2e}", "step": step})
                     if final:

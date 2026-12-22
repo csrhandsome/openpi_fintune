@@ -61,10 +61,10 @@ def test_disabled_triton_does_not_require_cuda():
 
 def test_triton_yaml_and_cli_override(tmp_path):
     config = tmp_path / "server.yaml"
-    config.write_text("train_config: config/train/openpi.yaml\nuse_triton: true\n")
+    config.write_text("train_config: config/train/vla/openpi.yaml\nuse_triton: true\n")
     assert load_settings(Args(config=str(config))).use_triton is True
     assert load_settings(Args(config=str(config), use_triton=False)).use_triton is False
-    config.write_text("train_config: config/train/openpi.yaml\nuse_triton: false\n")
+    config.write_text("train_config: config/train/vla/openpi.yaml\nuse_triton: false\n")
     assert load_settings(Args(config=str(config), use_triton=True)).use_triton is True
 
 

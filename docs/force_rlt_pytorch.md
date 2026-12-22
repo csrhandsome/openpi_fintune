@@ -17,16 +17,16 @@
 ## 准备与运行
 
 1. 选定**不含指内图像**的 `pi0_rlt` PyTorch checkpoint，并确认其中有 `model.safetensors`、`assets/` 和可用的归一化统计。用同一个 checkpoint 和相机协议采集所有组。对基座先验证能稳定接近插入件，不满足时不要进入接触 RL。
-2. 配置根目录 `config/train/openpi_rlt.yaml`（模型结构、动作表示和动作维度须匹配已有 VLA），通过统一入口训练 readout：
+2. 配置根目录 `config/train/vla/openpi_rlt.yaml`（模型结构、动作表示和动作维度须匹配已有 VLA），通过统一入口训练 readout：
 
    ```bash
-   uv run scripts/train.py --config config/train/openpi_rlt.yaml \
+   uv run scripts/train.py --config config/train/vla/openpi_rlt.yaml \
      --rlt.vla-checkpoint /path/to/pytorch-checkpoint --rlt.output-dir /path/to/readout --num-train-steps 5000
    ```
 
    默认 sft 联合训练 VLA/readout，强制使用指定 VLA checkpoint 的 `assets/` 归一化统计，按代码默认的无 mask 协议重建 image prefix；保存匹配的 EMA VLA/readout 和可恢复训练状态。`manifest.json` 记录 token 形状、相机协议和动作布局。当前默认 EE 配置的参考为 `ref_chunk[H,7]`，不生成关节参考 `ref_q`；接触 actor 必须另用匹配的关节配置训练 readout。真实使用前需要检查重建损失、token 非塌缩、跨条件可观测性以及配套 VLA 的动作表现。
 
-   动态 token + EE 参考服务使用 `uv run scripts/server.py --config config/train/openpi_rlt.yaml`，权重路径和 readout 目录由 YAML 指定。
+   动态 token + EE 参考服务使用 `uv run scripts/server.py --config config/train/vla/openpi_rlt.yaml`，权重路径和 readout 目录由 YAML 指定。
 
 3. 接触 actor 现在使用统一 YAML 入口。设置 `rlt.stage: force`，并把 `data.action_space` 改为 `joint`、`data.action_dim` 改为 `8`（七关节 + 夹爪）。必须使用匹配的关节 VLA/readout；当前默认 EE 配置不能直接使用，入口会拒绝。`force` 是独立的训练路径，开启指内特征不会自动切换 stage，也不会串行执行两组对照。
 
@@ -52,7 +52,7 @@
        max_reference_offset_rad: 0.05 # 按设备确认的幅度设置
    ```
 
-   完整可调参数见 `config/train/openpi_rlt.yaml`。使用直观开关选择对照：
+   完整可调参数见 `config/train/vla/openpi_rlt.yaml`。使用直观开关选择对照：
 
    | 配置 | 行为 |
    | --- | --- |
@@ -61,7 +61,7 @@
    | `force_stage.policy: vla` | 服务直接返回冻结 VLA 的关节参考，不加载 actor、不读取指内输入；无需执行训练命令 |
 
    ```bash
-   uv run scripts/train.py --config config/train/openpi_rlt.yaml
+   uv run scripts/train.py --config config/train/vla/openpi_rlt.yaml
    ```
 
    每个对照分别设置 replay 和 checkpoint 路径、使用独立初始化。总更新次数、种子和日志/保存间隔使用顶层 `num_train_steps`、`seed`、`log_interval`、`save_interval`；网络、batch 和优化参数使用 `rlt.force_stage`，独立于普通 `rlt.actor/critic/learner`。`rlt.actor_checkpoint` 可指定续训权重，`resume: true` 默认恢复 `force_stage.checkpoint_path`。续训校验网络、学习参数和指内开关，禁止把恒零 checkpoint 当成真实特征 checkpoint。
@@ -75,7 +75,7 @@
 4. 使用同一份训练 YAML 部署，服务自动识别 `stage: force`，无需额外传 `--group`：
 
    ```bash
-   uv run scripts/server.py --config config/train/openpi_rlt.yaml --port 8002
+   uv run scripts/server.py --config config/train/vla/openpi_rlt.yaml --port 8002
    ```
 
    也可以把 `config/server/openpi_rlt.yaml` 的顶层 `mode` 设置为 `force`，通过 `train_config` 引用上述训练 YAML。`checkpoint`、`readout` 和服务端口等仍可在 inference YAML 中覆盖；指内输入和 actor/vla 选择统一来自训练 YAML 的 `rlt.force` 和 `rlt.force_stage`。服务检查 actor 的指内开关、维度、horizon 与 readout 的关节动作协议。旧 `python -m openpi.rlt.force_rlt.train/serve --group ...` 入口保留兼容，但新 YAML 配置、元数据和响应使用 `force_enabled`、`force_policy` 表示选择。

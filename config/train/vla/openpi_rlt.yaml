@@ -2,12 +2,13 @@
 name: pi0_rlt
 mode: rlt
 project_name: openpi
-exp_name: readout
+exp_name: "{variant}_readout"
 
 # 模型、动作表示、相机和数据预处理必须与已有 VLA checkpoint 一致。
 model:
-  type: pi0
-  pi05: false
+  pi05: true  # true → π0.5，false → π0。基础权重和文本长度自动匹配。
+  type: pi0  # 共用模型族，版本由 pi05 选择
+  discrete_state_input: false  # π0.5 可设 true，将离散机械臂状态加入文本提示。π0 使用原生连续投影。
   paligemma_variant: gemma_2b
   action_expert_variant: gemma_300m
   is_lora: true            # false：全参微调；true：按 lora_mode 选择训练范围
@@ -15,7 +16,6 @@ model:
   lora_rank: 48
   action_dim: 32
   action_horizon: 50
-  max_token_len: 48
 data:
   type: franka
   action_space: ee_delta

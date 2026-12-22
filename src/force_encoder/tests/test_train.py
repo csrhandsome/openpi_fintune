@@ -17,9 +17,12 @@ from force_encoder.model import load_encoder
 
 
 def test_soft_sim_fem_switch_uses_labeled_data_and_separate_run(tmp_path):
-    source = train.PROJECT_ROOT / "config/train/force_encoder_soft_sim.yaml"
+    source = train.PROJECT_ROOT / "config/train/encoder/force_encoder_soft_sim.yaml"
     raw = yaml.safe_load(source.read_text())
-    default = train.read_config(source)
+    raw["fem"]["enabled"] = False
+    disabled_path = tmp_path / "disabled.yaml"
+    disabled_path.write_text(yaml.safe_dump(raw))
+    default = train.read_config(disabled_path)
     assert default["model"].get("model_type", "image_jepa") == "image_jepa"
     assert all(not task.get("has_fem") for task in default["data"]["sources"])
 
@@ -91,7 +94,7 @@ def config(tmp_path, monkeypatch):
             "log_every": 1,
             "validate_every": 2,
             "val_batches": 1,
-            "save_every": 1,
+            "save_every_epochs": 1,
         },
     }
 
@@ -117,10 +120,10 @@ def test_checkpoint_loads_weights_only_with_optimizer_and_python_rng(config, tmp
     optimizer.step()
     expected_python_rng = random.getstate()
     checkpoint_path = tmp_path / "checkpoint.pt"
-    train.save_checkpoint(checkpoint_path, model, optimizer, 1, config, 0.5)
+    train.save_checkpoint(checkpoint_path, model, optimizer, 1, config)
     payload = torch.load(checkpoint_path, weights_only=True)
     assert payload["step"] == 1
-    assert payload["best_loss"] == 0.5
+    assert "best_loss" not in payload
     assert payload["python_rng"] == expected_python_rng
     assert payload["optimizer"]["state"]
     restored_optimizer = torch.optim.AdamW(parameter for parameter in model.parameters() if parameter.requires_grad)
@@ -150,17 +153,17 @@ def test_cpu_training_and_interrupted_resume_match(config, tmp_path, monkeypatch
 
     original_save = train.save_checkpoint
 
-    def interrupt_after_second_step(path, model, optimizer, step, config, best_loss):
-        original_save(path, model, optimizer, step, config, best_loss)
-        if path.name == "latest.pt" and step == 2:
+    def interrupt_after_first_epoch(path, model, optimizer, step, config):
+        original_save(path, model, optimizer, step, config)
+        if path.name == "latest.pt" and step == 3:
             raise InterruptedError("Simulate a process interruption after the checkpoint is durable")
 
-    monkeypatch.setattr(train, "save_checkpoint", interrupt_after_second_step)
+    monkeypatch.setattr(train, "save_checkpoint", interrupt_after_first_epoch)
     with pytest.raises(InterruptedError, match="Simulate"):
         train.run(config)
     monkeypatch.setattr(train, "save_checkpoint", original_save)
     checkpoint_path = tmp_path / "training/latest.pt"
-    assert torch.load(checkpoint_path, weights_only=True)["step"] == 2
+    assert torch.load(checkpoint_path, weights_only=True)["step"] == 3
     train.run(config, resume=str(checkpoint_path))
     resumed = torch.load(checkpoint_path, weights_only=True)
     assert resumed["step"] == total_steps
@@ -169,7 +172,7 @@ def test_cpu_training_and_interrupted_resume_match(config, tmp_path, monkeypatch
     for parameter, state in reference_checkpoint["optimizer"]["state"].items():
         for name, value in state.items():
             assert torch.equal(value, resumed["optimizer"]["state"][parameter][name])
-    assert (tmp_path / "training/best.pt").is_file()
+    assert not (tmp_path / "training/best.pt").is_file()
     records = [json.loads(line) for line in (tmp_path / "training/metrics.jsonl").read_text().splitlines()]
     updates = [record for record in records if "loss" in record]
     assert [record["step"] for record in updates] == list(range(1, total_steps + 1))
@@ -180,32 +183,15 @@ def test_cpu_training_and_interrupted_resume_match(config, tmp_path, monkeypatch
     assert all(math.isfinite(record.get("loss", record.get("val/loss"))) for record in records)
 
 
-@pytest.mark.parametrize("save_every_step", [-1, 5])
-def test_checkpoint_cadence(config, monkeypatch, save_every_step):
-    config["training"].update(max_steps=-1, num_epochs=11, steps_per_epoch=1, save_every_step=save_every_step)
-    config["training"]["save_every_epochs"] = 5 if save_every_step < 0 else 3
-    writes = []
-    original_save = train.save_checkpoint
-
-    def record_save(path, model, optimizer, step, config, best_loss):
-        if path.name == "latest.pt":
-            writes.append(step)
-        original_save(path, model, optimizer, step, config, best_loss)
-
-    monkeypatch.setattr(train, "save_checkpoint", record_save)
+def test_checkpoint_cadence(config):
+    config["training"].update(max_steps=-1, num_epochs=20, steps_per_epoch=2, save_every_epochs=5)
     train.run(config)
     output = Path(config["output_dir"])
-    assert writes == [5, 10, 11]
-    if save_every_step > 0:
-        assert list(output.glob("epoch_*.pt")) == []
-        return
-    assert sorted(path.name for path in output.glob("epoch_*.pt")) == [
-        "epoch_0005.pt",
-        "epoch_0010.pt",
-        "epoch_0011.pt",
-    ]
-    assert (output / "latest.pt").samefile(output / "epoch_0011.pt")
-    assert any((output / "best.pt").samefile(path) for path in output.glob("epoch_*.pt"))
+    snapshots = sorted(output.glob("epoch_*.pt"))
+    assert [path.name for path in snapshots] == [f"epoch_{epoch:04d}.pt" for epoch in (5, 10, 15, 20)]
+    assert [torch.load(path, weights_only=True)["step"] for path in snapshots] == [10, 20, 30, 40]
+    assert (output / "latest.pt").samefile(snapshots[-1])
+    assert not (output / "best.pt").exists()
 
 
 def test_progress_bar_and_tracker_receive_the_same_records(config, monkeypatch):

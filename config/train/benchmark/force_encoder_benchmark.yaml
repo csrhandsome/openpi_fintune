@@ -1,6 +1,6 @@
 # Frozen-encoder downstream probe. These NAS conversions have no force labels.
 seed: 42
-checkpoint: checkpoints/force_encoder/jepa_video16_tube2_ema/best.pt
+checkpoint: checkpoints/force_encoder/jepa_video16_tube2_ema_5sources/latest.pt
 output_dir: outputs/force_encoder/gripper_probe_video16_ema
 data:
   sources:

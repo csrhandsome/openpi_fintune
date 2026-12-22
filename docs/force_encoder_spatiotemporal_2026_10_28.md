@@ -5,7 +5,7 @@
 
 ## 模型与数据
 
-`config/train/force_encoder_jepa.yaml` 是唯一正式预训练配置；
+`config/train/encoder/force_encoder_jepa.yaml` 是唯一正式预训练配置；
 `model.input_mode: single_frame | spatiotemporal` 控制 Conv2d／Conv3d。
 默认视频模型每个样本 16 帧，片段内隔 2 帧取样，tubelet 2 帧，patch 16，224×224，
 ViT-Base（768 维、12 层、12 heads），4 层 predictor。
